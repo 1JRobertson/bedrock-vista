@@ -1,0 +1,10 @@
+# Public repository. Only approved documentation and the demo still.
+*
+!.gitignore
+!README.md
+!LICENSE
+!.github/
+!.github/ISSUE_TEMPLATE/
+!.github/ISSUE_TEMPLATE/graphics.yml
+!images/
+!images/silver-inlet.png

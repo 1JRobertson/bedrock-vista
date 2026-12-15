@@ -1,0 +1,28 @@
+name: Graphics or startup problem
+description: Report a problem in Vista or Horizon
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Omit account details, codes, world files, game binaries and full logs.
+  - type: dropdown
+    id: product
+    attributes:
+      label: Which app?
+      options:
+        - Vista
+        - Horizon
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version, Mac chip and macOS version
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce the problem?
+      description: Include what you expected, what happened and whether it happens every time.
+    validations:
+      required: true
