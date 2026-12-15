@@ -1,35 +1,47 @@
-# Bedrock Vista · Minecraft Bedrock graphics on Apple Silicon Macs
+# Bedrock Vista
 
-Bedrock Vista is an experimental renderer for **Minecraft Bedrock Edition on macOS**. It uses Apple Metal shaders for lighting, shadows and water, and extends the visible landscape beyond the game's render distance.
+**Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
-**Private preview.** Vista and Horizon have no public download yet. The renderer source is private. To play the Windows edition on a Mac today, see [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac). Its current public release runs independently of Vista.
+On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
 
-![A river between two wooded ridges in the standalone Horizon viewer](images/silver-inlet.png)
+![Sunlight reflecting off Silver Inlet between wooded slopes and a snow-capped ridge](images/silver-inlet-evening.png)
 
-*Silver Inlet, an original demonstration landscape rendered in Horizon. This image was generated without Minecraft or a player save.*
+*Silver Inlet at sunset, rendered in Horizon, Vista’s standalone Metal viewer. All images on this page show our original demo landscape.*
 
-## What works in the prototype?
+[See the M4 Pro results](BENCHMARKS.md) · [View the daylight scene](images/silver-inlet.png) · [Follow releases](https://github.com/1JRobertson/bedrock-vista/releases)
 
-### Can I use shaders with Minecraft Bedrock on a Mac?
+## How far can you see?
 
-Vista has run inside Minecraft for Windows through the Bedrock for Mac adapter on an M4 Pro. It adds a Metal lighting pass while Minecraft handles gameplay, entities and the interface. The prototype uses hardware ray tracing for indirect light and sunlight visibility. It requires a compatible adapter and a separately owned copy of Minecraft for Windows. It does not load Java Edition shader packs.
+**Vista remembers where you’ve been.** As you explore, it records visible block faces and their lighting. When Minecraft unloads those chunks, Vista can still draw the skyline. Our observatory test ran on an unmodified local Bedrock server with one player, no server plugin and no preloaded map. Distant terrain stays as you last saw it until the client sees it again.
 
-### How does extended render distance work?
+**With a surveyed world, Vista covered a 512-chunk radius in a moving game camera.** That’s 8,192 blocks in every direction. We checked every chunk position the flight required, including the new ground that came into range as the camera moved. The extra distance is visual. Minecraft still controls simulation, mobs and multiplayer.
 
-Vista remembers terrain the game has already drawn. When nearby chunks unload, distant hills and buildings can stay visible. This changes what you can see. It does not increase simulation distance or make a multiplayer server send unseen chunks.
+## What Metal brings to Bedrock
 
-In a local multiplayer test, the renderer retained a previously visited structure more than 8,000 blocks away. A separate flight test used a pre-surveyed landscape to cover a 512-chunk radius along the route. Those tests do not establish that every server or an unexplored world will look like the surveyed landscape.
+Vista runs alongside Minecraft for Windows through [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac). Its Metal shaders use the terrain triangles, camera and lighting that the game sends to the GPU.
 
-### What is Horizon?
+- **Light and shadow.** Hardware rays follow indirect light from nearby blocks and test whether sunlight reaches the surfaces they hit.
+- **Water.** Moving waves bend the view of the riverbed and concentrate sunlight into shifting patterns on the bottom.
+- **Sky.** A solar eclipse moves a shadow across the landscape. At night, the same aurora lights the sky and appears in the water.
 
-Horizon is a standalone Metal terrain viewer. You can fly through a saved landscape without launching Minecraft. The Silver Inlet scene above is a small, original demo. Performance measurements from the viewer describe the viewer alone.
+| Through the shallows | Under the aurora |
+| --- | --- |
+| [![Submerged terraces visible through ripples in Silver Inlet](images/silver-inlet-shallows.png)](images/silver-inlet-shallows.png) | [![Green northern lights reflected between the trees](images/silver-inlet-night.png)](images/silver-inlet-night.png) |
 
-## Downloads and usage
+## Fly through the landscape with Horizon
 
-Official builds will appear under [Releases](https://github.com/1JRobertson/bedrock-vista/releases). Review the [end-user license](LICENSE) before installing. Share a link to the release page instead of mirroring a build. You may share screenshots and videos subject to the rights of other content owners.
+Horizon is a standalone macOS viewer built on the same rendering technology. Pick a distant point to fly there, take control during a recorded tour, or switch to a telescope view. Horizon can explore a saved landscape without opening Minecraft.
 
-The separate Bedrock for Mac project and third-party software keep their own licenses. Vista is an independent project by 1JRobertson, unaffiliated with Mojang, Microsoft or Apple.
+On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** during a flight with full 512-chunk coverage. With individual block tops enabled throughout, it averaged **138.48 FPS**. [See the test setup, frame times and separate live-game measurements.](BENCHMARKS.md)
 
-## Reporting an issue
+## Availability
 
-Use [Issues](https://github.com/1JRobertson/bedrock-vista/issues) for graphics or startup problems specific to Vista or Horizon. Include the version, Mac chip, macOS version and steps to reproduce. Never post account information, sign-in codes, game files, world saves or full logs.
+**Vista and Horizon are in private preview.** There’s no public download yet. The renderer source stays private. Official builds will appear under [Releases](https://github.com/1JRobertson/bedrock-vista/releases).
+
+To play today, [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac) runs a separately owned copy of Minecraft for Windows on macOS. Its public release runs independently of Vista. Vista is built for Bedrock Edition and does not load Java Edition shader packs.
+
+[Report a graphics issue](https://github.com/1JRobertson/bedrock-vista/issues) · [Read the end-user license](LICENSE)
+
+Please share links to official builds, screenshots and videos. Do not redistribute the software. Keep account details, sign-in codes, game files, world saves and full logs out of public issues.
+
+Bedrock Vista is an independent project by 1JRobertson, unaffiliated with Mojang, Microsoft or Apple. Bedrock for Mac and third-party software retain their own licenses.

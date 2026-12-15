@@ -1,0 +1,50 @@
+# How we tested Bedrock Vista and Horizon
+
+[Back to Bedrock Vista](README.md) · December 15, 2026 · Apple M4 Pro Mac mini · 24 GB unified memory
+
+We tested three questions. Can Vista remember a distant building using only the multiplayer client? Can it maintain a full 512-chunk radius as the player moves through a surveyed world? How quickly can the standalone viewer render that terrain?
+
+## 1. Can you still see the observatory?
+
+**Yes. The central spire was 8,127.75 blocks from the camera at the end of the test.**
+
+We placed an illuminated observatory on an unmodified Bedrock Dedicated Server 1.26.60.6 running locally. One spectator visited the building, then followed a scripted 8,032-block route across 503 consecutive chunk positions. The client and server both used a 10-chunk view distance.
+
+Vista started with an empty map. It received no building plans, location hints or terrain from a second observer. It learned the shape and lighting of the observatory through the game’s own terrain draws.
+
+We checked the final view against the faces Vista had recorded up close. **All 84 visible samples in the upper part of the observatory matched those faces.** The test demonstrates how a visited landmark can stay visible across a long journey. Unexplored areas can remain empty.
+
+## 2. Does a 512-chunk radius hold up in motion?
+
+**Yes. Vista covered all 832,698 distinct chunk columns required by the live flight.**
+
+For this separate test, we assembled a landscape from repeated observations of a Bedrock world. A 512-chunk circle around one camera position contains 823,473 chunk columns. As the camera crosses a chunk boundary, a new strip comes into view. We checked the combined footprint of all ten camera positions in the live flight.
+
+The Bedrock 26.60 client rendered at 1280 × 720 with 2× MSAA. Vista used MetalFX spatial upscaling and a full-resolution material pass for 2560 × 1440 output. Hardware rays and terrain detail were active throughout both six-second measurement windows.
+
+| Live Vista flight | GPU frames completed per second | Copies submitted to the display layer per second |
+| --- | ---: | ---: |
+| First interval | 192.71 | 50.64 |
+| Second interval | 207.81 | 56.26 |
+
+The renderer can finish more frames than the display layer accepts. When a newer frame is ready, the queue can skip an older one. The display returned no usable presentation timestamps in this run, so **displayed gameplay FPS remains unmeasured**.
+
+## 3. How fast is Horizon at 1440p?
+
+The standalone viewer used a survey of **1,027,110 distinct chunk columns**, including a complete 560-chunk circle around the starting area. That extra margin let us move the camera across 29 chunk positions while keeping the entire 512-chunk radius covered. All three flight runs had **851,190 of 851,190** required columns.
+
+Each result below is the average offscreen render rate over 3,600 frames with hardware ray tracing and 2560 × 1440 output. The viewer ran independently of Minecraft and the display refresh rate.
+
+| Horizon rendering mode | Lake | High view | Moving flight |
+| --- | ---: | ---: | ---: |
+| Native 1440p, automatic detail | 194.27 FPS | 153.85 FPS | 167.55 FPS |
+| Native 1440p, continuous block detail | 200.27 FPS | 153.79 FPS | 138.48 FPS |
+| 720p with MetalFX temporal upscaling, continuous block detail | 268.48 FPS | 210.58 FPS | 216.17 FPS |
+
+Automatic detail chooses when to use the individual block-top map. Continuous detail reads that map throughout the flight. In the continuous native flight, 99% of GPU completion intervals were at or below **7.96 ms**. The longest was **11.39 ms**. Of 3,599 intervals, 24 exceeded the 8.33 ms budget for 120 FPS.
+
+### What does the extra detail buy?
+
+At high zoom, a simplified coastline can put water where a narrow bank should be. We repeated four camera poses with the same weather and compared the visible surfaces against the survey. The older terrain model produced 55,163 land and water disagreements. With individual block tops enabled, the count fell to **zero** across those four views. The check covered 196,367 eligible land samples and 1,623,468 water samples in the new views.
+
+The Silver Inlet images in the [README](README.md) come from a separate, small demo scene. The performance tests used the larger surveyed world.
