@@ -2,13 +2,15 @@
 
 **Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
+[Contact 1JRobertson](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
+
 On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
 
 ![Sunlight reflecting off Silver Inlet between wooded slopes and a snow-capped ridge](images/silver-inlet-evening.png)
 
 *Silver Inlet at sunset, rendered in Horizon, Vista’s standalone Metal viewer. All images on this page show our original demo landscape.*
 
-[See the M4 Pro results](BENCHMARKS.md) · [View the daylight scene](images/silver-inlet.png) · [Follow releases](https://github.com/1JRobertson/bedrock-vista/releases)
+[View the daylight scene](images/silver-inlet.png) · [Follow releases](https://github.com/1JRobertson/bedrock-vista/releases)
 
 ## How far can you see?
 
@@ -40,8 +42,19 @@ On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** duri
 
 To play today, [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac) runs a separately owned copy of Minecraft for Windows on macOS. Its public release runs independently of Vista. Vista is built for Bedrock Edition and does not load Java Edition shader packs.
 
-[Report a graphics issue](https://github.com/1JRobertson/bedrock-vista/issues) · [Read the end-user license](LICENSE)
+## Contact
 
-Please share links to official builds, screenshots and videos. Do not redistribute the software. Keep account details, sign-in codes, game files, world saves and full logs out of public issues.
+I’m **1JRobertson**, the developer of Vista and Horizon. I’d love to hear what you want to try on your Mac.
+
+- [Ask a question](https://github.com/1JRobertson/bedrock-vista/discussions/categories/q-a) about compatibility, performance or how the renderer works.
+- [Share an idea](https://github.com/1JRobertson/bedrock-vista/discussions/categories/ideas) for Vista or Horizon.
+- [Introduce yourself in General](https://github.com/1JRobertson/bedrock-vista/discussions/categories/general) if you’re interested in testing the preview, collaborating or covering the project. For testing, include your Mac chip and what you’d like to try.
+- [Report a graphics or startup problem](https://github.com/1JRobertson/bedrock-vista/issues/new?template=graphics.yml) if you’re already testing a build.
+
+Discussions and issues are public. Keep email addresses, private proposals, account details, sign-in codes, game files, world saves and full logs out of posts.
+
+## License
+
+Please share links to official builds, screenshots and videos. Do not redistribute the software. [Read the end-user license](LICENSE).
 
 Bedrock Vista is an independent project by 1JRobertson, unaffiliated with Mojang, Microsoft or Apple. Bedrock for Mac and third-party software retain their own licenses.

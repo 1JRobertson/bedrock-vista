@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question about Vista or Horizon
+    url: https://github.com/1JRobertson/bedrock-vista/discussions/categories/q-a
+    about: Ask about Mac compatibility, performance or rendering in public Q&A.
+  - name: Preview testing and collaboration
+    url: https://github.com/1JRobertson/bedrock-vista/discussions/categories/general
+    about: Introduce yourself in public. Leave out email addresses and confidential details.
+  - name: Suggest a feature
+    url: https://github.com/1JRobertson/bedrock-vista/discussions/categories/ideas
+    about: Share what you would like to see in Vista or Horizon.

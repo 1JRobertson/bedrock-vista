@@ -6,6 +6,7 @@
 !.github/
 !.github/ISSUE_TEMPLATE/
 !.github/ISSUE_TEMPLATE/graphics.yml
+!.github/ISSUE_TEMPLATE/config.yml
 !images/
 !images/silver-inlet.png
 !images/silver-inlet-evening.png
