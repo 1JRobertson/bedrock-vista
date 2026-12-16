@@ -46,9 +46,13 @@ To play today, [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac) run
 
 I’m **1JRobertson**, the developer of Vista and Horizon. I’d love to hear what you want to try on your Mac.
 
+**Press, collaborations and private inquiries** — [jake@jrsoftware.ca](mailto:jake@jrsoftware.ca?subject=Bedrock%20Vista)
+
+### Join the conversation on GitHub
+
 - [Ask a question](https://github.com/1JRobertson/bedrock-vista/discussions/categories/q-a) about compatibility, performance or how the renderer works.
 - [Share an idea](https://github.com/1JRobertson/bedrock-vista/discussions/categories/ideas) for Vista or Horizon.
-- [Introduce yourself in General](https://github.com/1JRobertson/bedrock-vista/discussions/categories/general) if you’re interested in testing the preview, collaborating or covering the project. For testing, include your Mac chip and what you’d like to try.
+- [Introduce yourself in General](https://github.com/1JRobertson/bedrock-vista/discussions/categories/general) if you’re interested in testing the preview. Include your Mac chip and what you’d like to try.
 - [Report a graphics or startup problem](https://github.com/1JRobertson/bedrock-vista/issues/new?template=graphics.yml) if you’re already testing a build.
 
 Discussions and issues are public. Keep email addresses, private proposals, account details, sign-in codes, game files, world saves and full logs out of posts.
