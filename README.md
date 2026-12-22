@@ -2,7 +2,7 @@
 
 **Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
-[Build and contribute](CONTRIBUTING.md) · [Vista 170 results](BENCHMARKS.md#vista-170-over-water) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
+[Build and contribute](CONTRIBUTING.md) · [Vista 171 results](BENCHMARKS.md#vista-171-shadows-and-native-output) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
 
 On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
 
@@ -36,7 +36,7 @@ Horizon is a standalone macOS viewer built on the same rendering technology. Pic
 
 On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** during a flight with full 512-chunk coverage. With individual block tops enabled throughout, it averaged **138.48 FPS**. [See the test setup, frame times and separate live-game measurements.](BENCHMARKS.md)
 
-## Build the Vista 170 renderer
+## Build the Vista 171 renderer
 
 The [renderer source](renderer/) is available for personal builds, modifications and contributions. On an Apple Silicon Mac with macOS 15 or newer, Python 3.9+ and the Apple command line tools, run the following from the repository root.
 
@@ -44,7 +44,7 @@ The [renderer source](renderer/) is available for personal builds, modifications
 python3 tools/build.py --test
 ```
 
-This builds the native renderer library and runs ten tests using generated scenes and data. You can work on water, terrain, lighting or frame output without installing Minecraft. [Find a starting point and send a pull request.](CONTRIBUTING.md)
+This builds the native renderer library and runs eleven tests using generated scenes and data. You can work on water, terrain, lighting or frame output without installing Minecraft. [Find a starting point and send a pull request.](CONTRIBUTING.md)
 
 ## Availability
 

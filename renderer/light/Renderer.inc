@@ -282,6 +282,21 @@ static Params settings(LightPass *p,LightResources *r) {
     return s;
 }
 enum PassKind { SurfacePass, SunPass, MirrorPass, FinePass, MirrorReference };
+// A terrain batch occupies a 16-block section. Include two blocks of
+// margin on all sides for plants, offsets and geometry on a boundary.
+// Reject only a box wholly outside the orthographic sun projection.
+// Camera frustum tests would remove precisely the shadows we need.
+#if BL_VISTA
+static inline BOOL outsideSun(V3 origin, Params s) {
+    V3 center = origin + 8.f;
+    V3 radius = {10.f, 10.f, 10.f};
+    float x = simd_dot(center, s.right.xyz) + s.right.w;
+    float y = simd_dot(center, s.up.xyz) + s.up.w;
+    return fabsf(x) > 1.001f + simd_dot(simd_abs(s.right.xyz), radius) ||
+           fabsf(y) > 1.001f + simd_dot(simd_abs(s.up.xyz), radius);
+}
+#endif
+
 static BOOL geometryPass(LightPass *p,LightResources *r,Params s,enum PassKind kind) {
     BOOL sun=kind==SunPass,mirror=kind==MirrorPass||kind==MirrorReference;
     MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -329,9 +344,19 @@ static BOOL geometryPass(LightPass *p,LightResources *r,Params s,enum PassKind k
     MTLWinding winding=MTLWindingClockwise;
     [e setCullMode:cull];
     if(sun)[e setDepthBias:.1f slopeScale:.75f clamp:.0005f];
+#if BL_VISTA
+    if(sun && p->cameraReady){
+        vistaCastSun(e,r->vista,p,s);
+        [e setRenderPipelineState:pipeline];
+        [e setVertexBytes:&s length:sizeof(s) atIndex:2];
+    }
+#endif
     for(int i=0;i<p->draws;i++) {
         Batch b=p->batches[i];
         if((sun||mirror) && b.surface==BLTranslucent)continue;
+#if BL_VISTA
+        if(sun && outsideSun(b.offset.xyz, s))continue;
+#endif
         // Reconstruct the same visible face even when the camera is in
         // foliage. Opaque cubes can surround the eye with hidden backs.
         if(kind==SurfacePass||kind==FinePass) {
@@ -560,6 +585,11 @@ static BOOL apply(LightPass *p) {
     }
 #endif
     if(![r->pool update:p->command sun:s.sun weather:(V4){s.frame.z,s.weather.w,1,0}])return NO;
+#if BL_VISTA
+    VistaState* map=r->vista;
+    p->cameraReady=map->active&&(p->draws||p->gliding)&&vistaCamera(map,p,s);
+    if(p->gliding&&!p->cameraReady)return NO;
+#endif
     if(!geometryPass(p,r,s,SunPass) || !geometryPass(p,r,s,SurfacePass) || !unpack(p,r,s))return NO;
 #if BL_TEST
     inspect(p,r,s,0,@"original.png");
@@ -580,9 +610,6 @@ static BOOL apply(LightPass *p) {
     if(movie)dir=movie->path;
 #endif
 #if BL_VISTA
-    VistaState* map=r->vista;
-    p->cameraReady=map->active&&(p->draws||p->gliding)&&vistaCamera(map,p,s);
-    if(p->gliding&&!p->cameraReady)return NO;
     p->medium=r->choice;
     if(p->mode==BLEclipse){
         // The event moves in world space. Anchor once on entry, or if

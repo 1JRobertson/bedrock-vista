@@ -37,7 +37,8 @@ static_assert(sizeof(VistaFrame)==256 && sizeof(VistaDraw)==20,"GPU data format"
 @interface VistaState:NSObject {
 @public
     id<MTLComputePipelineState> gather,visibility,distant,continuity,indirect,response,evidence,batches;
-    id<MTLBuffer> batchAudit;
+    id<MTLBuffer> batchAudit, sunIndices;
+    id<MTLRenderPipelineState> sunBlocks;
 #if BL_CAPTURE
     id<MTLComputePipelineState> movement,approach;
     id<MTLBuffer> checkpoints[4];
@@ -221,6 +222,63 @@ static id<MTLComputePipelineState> vistaKernel(id<MTLDevice> dev,id<MTLLibrary> 
 }
 #include "Surface.inc"
 #include "Relief.inc"
+// Only the depth map needs these additional faces. The fixed survey is
+// addressed by the current verified camera, never by screen coordinates.
+enum { VSunPages = 9 * 9 };
+typedef struct {
+    V4 right, up;
+    simd_int4 first;
+    uint32_t solid[VSunPages], leaves[VSunPages];
+} VistaSunGrid;
+
+static void vistaMakeSunPipeline(VistaState* v, id<MTLDevice> dev, id<MTLLibrary> lib) {
+    if (!v->volumes) return;
+    MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
+    desc.vertexFunction = [lib newFunctionWithName:@"vistaSunBlock"];
+    if (!desc.vertexFunction) return;
+    desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    v->sunBlocks = [dev newRenderPipelineStateWithDescriptor:desc error:nil];
+    // Top, +X and +Z. The vertex function flips these to face the sun.
+    const uint16_t faces[] = {2,3,6, 6,3,7, 1,3,5, 5,3,7, 4,5,6, 6,5,7};
+    v->sunIndices = [dev newBufferWithBytes:faces length:sizeof(faces) options:MTLResourceStorageModeShared];
+}
+
+static BOOL vistaSunGrid(VistaState* v, LightPass* p, Params s, VistaSunGrid* grid) {
+    if (!p->cameraReady || !v->anchored || !v->relocalized || v->explore ||
+        !v->volumes || !v->sunBlocks || !v->sunIndices || v->frame.sun.y <= .005f) return NO;
+    V3 eye = v->frame.now.eye.xyz;
+    if (!simd_all(simd_abs(eye) < (V3){30000000.f, 4096.f, 30000000.f})) return NO;
+    grid->right = s.right;
+    grid->up = s.up;
+    grid->first = (simd_int4){(int)floorf(eye.x / 16.f) - 4, (int)floorf(eye.z / 16.f) - 4, 0, 0};
+    for (int i = 0; i < p->draws; ++i) {
+        Batch b = p->batches[i];
+        if (b.surface != BLOpaque && b.surface != BLLeaves) continue;
+        V3 origin = (eye + b.offset.xyz) / 16.f;
+        // Reject unrelated transforms before converting to section indices.
+        if (!simd_all(simd_abs(origin) < (V3){1875001.f, 256.f, 1875001.f})) continue;
+        if (simd_any(simd_abs(origin - (V3){roundf(origin.x), roundf(origin.y), roundf(origin.z)}) > .01f)) continue;
+        int x = (int)roundf(origin.x) - grid->first.x;
+        int z = (int)roundf(origin.z) - grid->first.y;
+        int y = (int)roundf(origin.y) + 4;
+        if ((unsigned)x >= 9 || (unsigned)z >= 9 || (unsigned)y >= 24) continue;
+        uint32_t* seen = b.surface == BLLeaves ? grid->leaves : grid->solid;
+        seen[9*z+x] |= 1u << y;
+    }
+    return YES;
+}
+
+static void vistaCastSun(id<MTLRenderCommandEncoder> encoder, VistaState* v, LightPass* p, Params s) {
+    VistaSunGrid grid = {0};
+    if (!vistaSunGrid(v, p, s, &grid)) return;
+    [encoder setRenderPipelineState:v->sunBlocks];
+    [encoder setVertexBytes:&v->frame length:sizeof(v->frame) atIndex:0];
+    [encoder setVertexBytes:&grid length:sizeof(grid) atIndex:1];
+    [encoder setVertexBuffer:v->volumes->volume offset:0 atIndex:2];
+    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:18 indexType:MTLIndexTypeUInt16
+                      indexBuffer:v->sunIndices indexBufferOffset:0 instanceCount:VSunPages*256];
+}
+
 static BOOL vistaField(VistaState* v,id<MTLDevice> dev,id<MTLLibrary> lib,NSUInteger w,NSUInteger h){
     v->table=vistaTable(v,dev);
     if(!v->table)return NO;
@@ -374,6 +432,7 @@ static VistaState* vistaInit(id<MTLDevice> dev,NSUInteger w,NSUInteger h){
             close(marker);
         }
         vistaLoadSurface(v,dev,lib);
+        vistaMakeSunPipeline(v,dev,lib);
     }
     v->active=YES;
     return v;

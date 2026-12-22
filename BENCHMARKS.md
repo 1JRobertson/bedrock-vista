@@ -2,6 +2,25 @@
 
 [Back to Bedrock Vista](README.md) · Apple M4 Pro Mac mini · 24 GB unified memory
 
+## Vista 171 shadows and native output
+
+*December 21, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 1× sampling · 512-chunk survey setting*
+
+Turning toward the water used to remove a tree from the shadow map and brighten the stone shore. Vista now uses surveyed terrain to fill in missing shadow casters. In the [Shadow test](tests/TestShadow.m), the submitted and surveyed versions of a block produced identical depth maps, including 182 shadow texels. We also verified the shadow on the same stone shelf from two directions in the game.
+
+This fallback needs a camera match and a loaded terrain page. It approximates foliage with solid intervals. Fine leaf gaps and edits that the survey has yet to see can still differ.
+
+With hardware rays enabled and the 1440p upscaling pass disabled, the Mac reported the following **displayed** rates from presentation timestamps at a 60 Hz target.
+
+| Flight segment | Time | Average FPS | Longest frame |
+| --- | ---: | ---: | ---: |
+| Out along the coast | 21.6 s | 60.0 | 16.7 ms |
+| Return along the coast | 20.0 s | 59.8 | 50.0 ms |
+| Across new terrain | 26.3 s | 55.2 | 66.7 ms |
+| Return across that terrain | 26.1 s | 57.1 | 66.7 ms |
+
+The entire 245-second interval, including turns and stops, averaged 58.4 FPS. The horizon stayed active for all 14,337 world passes. Moving into new terrain still caused stalls. The different display path, sample count and native distance mean this flight cannot isolate the performance impact of the shadow change.
+
 ## Vista 170 over water
 
 *December 21, 2026 · Bedrock 26.60 · 8 native chunks · 512-chunk survey setting*
