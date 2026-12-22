@@ -10,7 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / 'renderer'
 OUT = ROOT / 'build'
-TESTS = ('Flight', 'Seabed', 'Travel', 'Batches', 'Surface', 'Weather', 'Brush',
+TESTS = ('Flight', 'Seabed', 'Shadow', 'Travel', 'Batches', 'Surface', 'Weather', 'Brush',
          'Refraction', 'Motion', 'Output')
 FRAMEWORKS = ('Foundation', 'AppKit', 'Metal', 'MetalFX', 'CoreGraphics',
               'QuartzCore', 'ImageIO')
@@ -92,7 +92,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--headers', action='store_true', help='only assemble the two shader headers')
     mode.add_argument('--test', nargs='*', choices=TESTS, metavar='NAME',
-                      help='build the library, then run selected tests or all ten')
+                      help='build the library, then run selected tests or the full suite')
     args = parser.parse_args()
     if not args.headers and (sys.platform != 'darwin' or platform.machine() != 'arm64'):
         parser.error('Use native arm64 Python on an Apple Silicon Mac or pass --headers')

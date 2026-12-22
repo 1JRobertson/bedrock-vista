@@ -104,6 +104,63 @@ inline bool vistaMeshReed(uint run,int2 cell,constant Frame& f,device const uint
 inline bool vistaOpaque(uint id){
     return id!=0u&&id!=6u&&id!=7u&&id!=8u&&id!=15u;
 }
+// The game culls against the eye. Sunlight can still hit a tree behind
+// the eye. Project missing opaque intervals into the very same light
+// space as the live blocks. Never sample a recycled ring slot by itself.
+struct VistaSunGrid {
+    float4 right, up;
+    int4 first;
+    uint solid[81], leaves[81];
+};
+vertex float4 vistaSunBlock(uint corner [[vertex_id]], uint i [[instance_id]],
+                           constant Frame& f [[buffer(0)]],
+                           constant VistaSunGrid& grid [[buffer(1)]],
+                           device const uint* ring [[buffer(2)]]) {
+    uint page = i >> 8, c = i & 255u;
+    int2 chunk = grid.first.xy + int2(page % 9u, page / 9u);
+    int2 cell = 16 * chunk + int2(c & 15u, c >> 4);
+    device const uint* tile = vistaColumnPage(cell, f, ring);
+    const float4 skip = float4(2, 2, 2, 1);
+    if (!tile) return skip;
+    uint ref = tile[260 + c];
+    uint at = ref & 4095u, count = ref >> 12;
+    // Keep air under a canopy. Stop at the first real gap instead of
+    // extruding every crown to the ground. Water and crossed plants
+    // do not contribute to opaque shadow depth.
+    uint high = 0, low = 0;
+    for (uint j = 0; j < count; ++j) {
+        uint run = tile[at + j], id = (run >> 18) & 63u;
+        if (!vistaOpaque(id)) {
+            if (high) break;
+            continue;
+        }
+        uint top = run & 511u;
+        if (!high) {
+            if (!top || top > 384u) return skip;
+            uint drawn = (strataInk[id] >> 24) == 5u ? grid.leaves[page] : grid.solid[page];
+            if (drawn & (1u << ((top - 1u) >> 4))) return skip;
+            high = top;
+        } else if (top != low) break;
+        low = (run >> 9) & 511u;
+        if (high - low >= 16u) break;
+    }
+    if (!high) return skip;
+    // Only exposed sides can cast a shadow. Bound overdraw inside
+    // adjoining columns and keep the cap even on a level plateau.
+    int2 facing = select(int2(-1), int2(1), f.sun.xz >= 0.f);
+    int2 a = cell + int2(facing.x, 0), b = cell + int2(0, facing.y);
+    device const uint* ta = vistaColumnPage(a, f, ring);
+    device const uint* tb = vistaColumnPage(b, f, ring);
+    uint ha = ta ? (ta[4 + vistaCell(a)] & 511u) : 0u;
+    uint hb = tb ? (tb[4 + vistaCell(b)] & 511u) : 0u;
+    low = min(high, max(max(low, high - min(16u, high)), min(ha, hb)));
+    uint bits = corner ^ (facing.x < 0 ? 1u : 0u) ^ (facing.y < 0 ? 4u : 0u);
+    float3 p = float3(float(cell.x) + float(bits & 1u), float(bits & 2u ? high : low) - 64.f,
+                      float(cell.y) + float(bits >> 2)) - f.now.eye.xyz;
+    return float4(dot(p, grid.right.xyz) + grid.right.w, dot(p, grid.up.xyz) + grid.up.w,
+                  .5f - dot(p, f.sun.xyz) / 256.f, 1.f);
+}
+
 inline float vistaOccluder(int3 b,constant Frame& f,device const uint* ring){
     return float(vistaOpaque((vistaBlock(b,f,ring)>>18)&63u));
 }

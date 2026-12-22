@@ -12,7 +12,7 @@ python3 tools/build.py --test Seabed
 python3 tools/build.py --test
 ```
 
-The first command builds `build/libVista.a` for arm64. The second exercises position recovery over a synthetic seabed, including two identical locations where the renderer must reject the match. The last runs all ten tests one at a time with Metal validation. The graphics tests need a compatible Metal GPU. We tested on an M4 Pro.
+The first command builds `build/libVista.a` for arm64. The second exercises position recovery over a synthetic seabed, including two identical locations where the renderer must reject the match. The last runs all eleven tests one at a time with Metal validation. The graphics tests need a compatible Metal GPU. We tested on an M4 Pro.
 
 For a quick check on other systems, `python3 tools/build.py --headers` assembles the shader source into `build/Vista.h` and `build/Shader.h`. Only the Mac tests compile and execute Metal. Edit the original files under `renderer/`. Files in `build/` are generated.
 
@@ -22,6 +22,7 @@ For a quick check on other systems, `python3 tools/build.py --headers` assembles
 | --- | --- | --- |
 | Position above the sea | [Wide.h](renderer/vista/Wide.h) and [ProfileBook.h](renderer/vista/ProfileBook.h) | Seabed |
 | Terrain retained while flying | [Travel.inc](renderer/vista/Travel.inc) and [Memory.inc](renderer/vista/Memory.inc) | Travel, Flight |
+| Shadows while turning | [Strata.metal](renderer/vista/Strata.metal) and [Renderer.inc](renderer/light/Renderer.inc) | Shadow |
 | Draw calls and surfaces | [Batches.inc](renderer/vista/Batches.inc) and [Surface.inc](renderer/vista/Surface.inc) | Batches, Surface |
 | Water and the distant shore | [Vista.metal](renderer/vista/Vista.metal) and [Refraction.metal](renderer/vista/Refraction.metal) | Refraction, Weather |
 | Texture filtering and lighting | [Materials.metal](renderer/vista/Materials.metal) and [Light.metal](renderer/light/Light.metal) | Brush, Motion |
