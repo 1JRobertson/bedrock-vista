@@ -1,69 +1,55 @@
-Bedrock Vista and Horizon End-User License Agreement
-Version 1.0
-
-Copyright (c) 2026 1JRobertson. All rights reserved.
+Bedrock Vista Source License 1.0
+Copyright (c) 2026 1JRobertson and contributors. All rights reserved.
 
 1. Scope
 
-This agreement covers the proprietary parts of official Bedrock Vista
-and Bedrock Horizon builds that 1JRobertson supplies under these terms,
-including their Director editions, renderer modules and compiled shaders
-(the "Software"). It also covers updates supplied under these terms.
-If you do not agree, do not install or run the Software.
+This license applies to the original renderer source, build tools and tests
+in this repository, including contributions submitted under these terms.
+Each copyright holder grants you the worldwide, royalty-free, nonexclusive
+permissions below, subject to the conditions in this license.
 
-2. What you may do
+2. Personal use and collaboration
 
-1JRobertson grants you a limited, nonexclusive, nontransferable license
-to download, install and run unmodified official builds on devices you
-own or control. You may make the copies needed to install, update,
-back up and restore those builds for your own use. You may share links
-to the official download page.
+You may read, download, copy, build, run, test and modify the source for
+your own personal, noncommercial use and to contribute to Bedrock Vista.
+You may share the source and your modifications for free under this same
+license, including in public forks, patches and pull requests. Keep the
+copyright notices and this license with copies and identify your changes.
+GitHub's rights and users' rights under its terms of service are preserved.
 
-You may share screenshots, recordings, livestreams and reviews of the
-Software, including on monetized channels. This permission covers only
-rights held by 1JRobertson. Other rights holders' terms still apply to
-any games, music or other content you show.
+You may share screenshots, recordings, reviews and streams of your work,
+including on monetized channels, subject to others' rights.
 
-3. No redistribution or reuse
+3. Sales and redistribution
 
-Without prior written permission from 1JRobertson, you may not do any
-of the following, whether for free or for payment.
+Without separate written permission from the relevant rights holders, you
+may not sell, resell, rent, commercially license, charge for access to, or
+include in a paid bundle any covered source, modifications, compiled shaders
+or builds. This includes bundling a free copy with a paid product or service.
+Personal builds must stay personal. This license does not allow distribution
+of compiled builds or use of project branding to imply endorsement.
 
-  - Give, upload, mirror, host, publish, sell, rent, sublicense or
-    otherwise distribute the Software or any part of it to others.
-  - Bundle the Software with another product, launcher, installer,
-    modpack or download, even if you leave the files unchanged.
-  - Modify, repackage or create derivative versions of the Software.
-  - Extract, copy, publish or reuse its proprietary code, shaders or
-    resources outside the uses allowed in section 2.
-  - Remove or obscure copyright, license or attribution notices.
+4. Contributions
 
-The Software is licensed to you in executable form only. This agreement
-grants no license to the proprietary source code. 1JRobertson reserves
-all rights not expressly granted.
+You keep ownership of your contributions. By intentionally submitting a
+contribution for inclusion, you confirm you may license it and grant it
+to others under this license. You also grant 1JRobertson a perpetual,
+worldwide, nonexclusive, royalty-free right to reproduce, modify and
+incorporate it into Vista and Horizon, distribute the source under this
+license, and distribute and license it in official builds under the
+included LICENSE-BUILDS terms. This grant does not transfer ownership.
 
-4. Separate rights
+5. Separate rights
 
-This agreement does not cover Bedrock for Mac, Minecraft or third-party
-components. Their respective licenses and notices govern those works.
-Nothing here limits rights you have under an open-source license, a
-prior license or applicable law that cannot be waived by agreement.
-You remain responsible for obtaining any required game license.
-This agreement gives 1JRobertson no rights in your worlds or creations.
-
-5. Termination
-
-You may end this license by deleting your copies. If you materially
-breach these terms, your license ends. On termination, stop using the
-Software and delete your copies, including backups. This obligation
-does not apply to separately licensed components or your own data.
+Official builds are covered separately by LICENSE-BUILDS. This license
+does not cover Minecraft, Bedrock for Mac, third-party materials or any
+rights beyond those the respective contributors can grant. It does not
+limit rights granted under another license or by law.
 
 6. Warranty and liability
 
-To the extent permitted by applicable law, 1JRobertson provides the
-Software as is, without express or implied warranties, including
-merchantability, fitness for a particular purpose and noninfringement.
-To the same extent, 1JRobertson is not liable for indirect, incidental,
-special or consequential damages, including lost data or profits,
-arising from use of the Software. Nothing in these terms excludes
-mandatory consumer protections or liability that cannot be excluded.
+The software is provided "as is", without warranties of any kind, express
+or implied, including merchantability, fitness for a particular purpose
+and noninfringement. To the extent permitted by law, no copyright holder
+or contributor is liable for claims, damages or other liability arising
+from the software or its use.

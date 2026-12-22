@@ -1,6 +1,23 @@
 # How we tested Bedrock Vista and Horizon
 
-[Back to Bedrock Vista](README.md) · December 15, 2026 · Apple M4 Pro Mac mini · 24 GB unified memory
+[Back to Bedrock Vista](README.md) · Apple M4 Pro Mac mini · 24 GB unified memory
+
+## Vista 170 over water
+
+*December 21, 2026 · Bedrock 26.60 · 8 native chunks · 512-chunk survey setting*
+
+A flat ocean surface gave Vista too little information to find the camera after loading a saved game. Vista now checks the shape of the seabed and rejects ambiguous matches. The distant coast came back when we reopened the ocean view. On a descent from height 108 to 66.5, the horizon stayed active for all 1,588 recorded frames, including six seconds above the water.
+
+A second problem caused a dark ring around the player. At 55 blocks, the two render paths had used different estimates of water depth. We compared brightness immediately inside and outside that boundary, pairing deep water at the same depth in the same frame. Lower values mean a less visible seam.
+
+| Average absolute brightness difference on a 0–255 scale | Vista 169 | Vista 170 |
+| --- | ---: | ---: |
+| Daylight | 10.87 | 1.70 |
+| Sunset | 7.57 | 0.91 |
+
+The ring disappeared in both test views. The wider daylight sweep still varied by 24.57 levels at the center, above our target of 16. Distant stone can look too dark and some foliage and solid blocks still shimmer in motion. Longer flights have also hit memory pressure. These short tests measure continuity on a surveyed route. They do not establish sustained frame rate or stability elsewhere.
+
+## December 15, 2026 measurements
 
 We tested three questions. Can Vista remember a distant building using only the multiplayer client? Can it maintain a full 512-chunk radius as the player moves through a surveyed world? How quickly can the standalone viewer render that terrain?
 

@@ -1,4 +1,4 @@
-# Public repository. Only approved documentation and the demo still.
+# Only publish reviewed source, docs, templates and demo art. Keep builds and captures out.
 *
 !.gitignore
 !README.md
@@ -13,3 +13,19 @@
 !images/silver-inlet-night.png
 !images/silver-inlet-shallows.png
 !BENCHMARKS.md
+!LICENSE-BUILDS
+!CONTRIBUTING.md
+!.github/pull_request_template.md
+!tools/
+!tools/build.py
+!renderer/
+!renderer/horizon/
+!renderer/light/
+!renderer/vista/
+!renderer/*/*.h
+!renderer/*/*.m
+!renderer/*/*.inc
+!renderer/*/*.metal
+!tests/
+!tests/Test*.m
+!tests/Test*.mm
