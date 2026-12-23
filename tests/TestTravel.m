@@ -179,7 +179,17 @@ static int retention(void){
     v->generation++;VERIFY(!vistaSameField(v,p,f));v->generation--;
     v->updated++;VERIFY(!vistaSameField(v,p,f));v->updated--;
     v->explore=YES;VERIFY(!vistaSameField(v,p,f));v->explore=NO;
-    p->gliding=YES;VERIFY(!vistaSameField(v,p,f));p->gliding=NO;
+    p->gliding=YES;VERIFY(!vistaSameField(v,p,f));
+    id<MTLTexture> atlas=p->atlas;
+    v->zero=image(device,MTLPixelFormatRGBA8Unorm,1,1,MTLTextureUsageShaderRead);
+    v->airColors=[device newBufferWithLength:256 options:MTLResourceStorageModePrivate];
+    p->atlas=v->zero;vistaRememberField(v,p,f);v->sequence++;
+    VERIFY(vistaSameField(v,p,f));
+    other=f;other.now.eye.x=nextafterf(9.f,10.f);VERIFY(!vistaSameField(v,p,other));
+    other=f;other.now.ahead.z=.01f;VERIFY(!vistaSameField(v,p,other));
+    p->draws=1;VERIFY(!vistaSameField(v,p,f));p->draws=0;
+    p->gliding=NO;p->atlas=atlas;VERIFY(!vistaSameField(v,p,f));
+    v->sequence-=2;vistaRememberField(v,p,f);v->sequence++;
     v->perDraw=YES;VERIFY(!vistaSameField(v,p,f));v->perDraw=NO;
     v->sequence++;VERIFY(!vistaSameField(v,p,f));v->sequence=66;
     vistaRememberField(v,p,f);v->sequence++;VERIFY(!vistaSameField(v,p,f));
@@ -262,19 +272,20 @@ static int islandFlight(void){
     V3 eye={509.5f,104.25f,45.375f};
     v->camera=eye;
     for(int step=0;step<9;step++){
-        if(step)eye.x+=step==2?5.f:step==3?1.25f:.25f;
+        if(step)eye.x+=step==2?5.f:step==3?1.25f:step==4?17.25f:.25f;
+        if(step==4)eye.y-=9.5f;
         for(int i=0;i<p->draws;i++){
             V3 origin={(float)(16*(30+i%6)),80.f,(float)(16*(i/6))};
-            int sorted=step==2?p->draws-1-i:i;
+            int sorted=(step==2||step==4)?p->draws-1-i:i;
             p->batches[sorted]=(Batch){a,b,(NSUInteger)i*128,4,0,6,MTLIndexTypeUInt16,
                                  simd_make_float4(origin-eye,1),1,MTLCullModeBack,MTLWindingClockwise};
         }
         if(step)v->pending=(VistaMatch){.hits=64,.total=320,.land=256,.overlap=320,.agreed=64,
                                        .waterAgreement=step<5?55u:0u,.underlay=step==5||step==6?151u:0u};
-        v->lastFrame=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-(step==2?460000000ull:0ull);
+        v->lastFrame=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-((step==2||step==4)?460000000ull:0ull);
         VERIFY(vistaCamera(v,p,(Params){0}));
         VERIFY(simd_length(v->camera-eye)<.001f&&v->anchored==(step<8));
-        if(step==2)VERIFY(!v->frame.options.w);
+        if(step==2||step==4)VERIFY(!v->frame.options.w);
         if(!step){
             unsigned held=v->heldPose;
             v->lastFrame=clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-9000000000ull;

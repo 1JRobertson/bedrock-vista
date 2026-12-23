@@ -340,10 +340,22 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     float rawDepth=fieldDepth.read(q);
     bool fallback=partial&&rawDepth>0.f&&rawDepth<=1.00001e-6f;
     float archiveZ=clipNear/max(rawDepth*(fallback?1.e6f:1.f),1.e-7f);
-    bool live=face.w>=1.f&&(face.w<3.f||face.w>=4.f)&&seen<500.f;
+    bool flow=face.w>=3.f&&face.w<4.f&&dyeMap.read(q).a>.99f&&
+              !partial&&(f.counts.z&1024u)&&medium[1]==0xffffffffu;
+    bool live=face.w>=1.f&&(face.w<3.f||face.w>=4.f||flow)&&seen<500.f;
     // Use original surfaces within the gameplay range, including changes
     // since the checkpoint. Foliage gaps may see the next canopy behind.
-    bool own=live&&zInfo.w==0.f;
+    // Bedrock can submit the grass block several chunks before submitting
+    // its crossed plant. Compare *plant* depth, not the ground's presence.
+    // Keep live cutouts and crossed faces, even if their surveyed position
+    // is slightly closer. The composite still rejects entities and water.
+    bool cover=vistaCoverCard(m);
+    bool plantInFront=false;
+    if(cover&&live&&face.w<2.f&&archiveZ+.015f<seen&&!partial){
+        float3 n=exactNormal(face.xy);
+        plantInFront=max(max(abs(n.x),abs(n.z)),abs(n.y))>.995f;
+    }
+    bool own=live&&zInfo.w==0.f&&!plantInFront;
     if(!m&&!own){result.write(half4(0),q);return;}
     float2 uv=(float2(q)+.5f)*f.sample.zw;
     float3 ray=rayVector(uv,f);
@@ -351,7 +363,8 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     float dist=z*length(ray);
     bool sheet=own&&face.w>=4.f&&(f.counts.z&1024u)&&f.transit.w==0.f&&
                ray.y<0.f&&slopes.get_width()>1&&medium[1]==0xffffffffu;
-    if((!sheet&&dist<18.f)||(partial&&!own&&dist<72.f)){result.write(half4(0),q);return;}
+    if((!sheet&&own&&face.w<3.f&&dist<23.f&&zInfo.w==0.f)||
+       (!sheet&&dist<18.f)||(partial&&!own&&dist<72.f)){result.write(half4(0),q);return;}
     // A repaired coarse vertical can use a neighboring measured
     // color. It remains a closure and must not inherit full support.
     bool measured=partial&&!own&&m&&!(m>>27);
@@ -361,7 +374,7 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     }
     float3 p=f.now.eye.xyz+ray*z;
     float3 d=normalize(ray),n=own?exactNormal(face.xy):vistaSceneNormal(m,ray);
-    uint k=own?(face.w>=4.f?6u:(face.w>=2.f?5u:1u)):((m>>16)&31u);
+    uint k=own?(face.w>=4.f||flow?6u:(face.w>=2.f?5u:1u)):((m>>16)&31u);
     // The same crossed stem can arrive in either the opaque or
     // cutout submission as the native camera moves away.
     if((own?(k==1u||k==5u):k==15u)&&abs(n.x)>.65f&&abs(n.z)>.65f&&abs(n.y)<.02f)k=7u;
@@ -373,13 +386,29 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
         uint reference=(m>>16)&31u;
         if(reference==2u||reference==3u||reference==5u)k=reference;
     }
-    bool lake=k==6u && n.y>.77f;
+    // Bedrock can rebatch a crown from cutout to opaque by section.
+    // Inside the field's near clip, archiveZ usually belongs to a
+    // different block. Identify the live cube itself in the loaded page.
+    // Only borrow the material class. Keep the live depth, UV and tint.
+    bool crown=false;
+    if(own&&!partial&&(f.counts.z&1024u)&&dist<55.f&&(k==1u||k==5u)){
+        float plane=dot(n,p);
+        if(max(abs(n.x),max(abs(n.y),abs(n.z)))>.9999f&&abs(plane-round(plane))<.016f){
+            uint block=vistaBlock(int3(floor(p-.023f*n)),f,ring);
+            crown=(strataInk[(block>>18)&63u]>>24)==5u;
+            if(crown)k=5u;
+        }
+    }
+    bool cascade=k==6u&&(own?flow:n.y<=.77f)&&!partial&&(f.counts.z&1024u);
+    bool lake=k==6u && n.y>.77f&&!cascade;
     float sky=own?fract(face.w)*2.f:1.f;
     float shade=own?1.f-.43f*(1.f-sky):1.f-.054f*float((m>>24)&(partial?3u:7u));
     float step=clamp(.0092f*dist,.92f,25.f);
+    bool receives=k==5u||k==7u||k==8u||dot(f.sun.xyz,n)>-.05f;
     float direct=lake?blocker(p+n*.117f,f.sun.xyz,step,7,f,pages,local):
-                      vistaDirect(p,n,dist,f,pages,local,ring,exactMap);
-    float3 sun=lightScale.x*sunshine(f)*cloudVisibility(p,f)*direct;
+                      (receives?vistaDirect(p,n,dist,f,pages,local,ring,exactMap):0.f);
+    float skySun=cloudVisibility(p,f)*direct;
+    float3 sun=lightScale.x*sunshine(f)*skySun;
     float3 fill=1.f;
     if(f.transit.w>0.f){
         TransitSite site=fieldTransit(p,f);
@@ -387,7 +416,19 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
         fill=transitFill(site);
     }
     float3 c;
-    if(lake){
+    float3 matched=0.f;
+    float daylight=0.f;
+    if(cascade){
+        // A falling sheet has no horizontal bed or specular lake plane.
+        // Share the same response on surveyed and submitted sides, even
+        // while the stock translucent pass is entirely fog-colored.
+        float2 st=float2(p.x+p.z,p.y+f.now.eye.w*2.6f);
+        float streak=wheat(st*float2(4.f,1.35f))-.5f;
+        float detail=1.f-smoothstep(64.f,155.f,dist);
+        float facing=saturate(.4f+.55f*n.y+.16f*n.x-.08f*n.z);
+        float3 scatter=float3(.006f,.063f,.134f)*(.81f+.33f*facing+.20f*detail*streak);
+        c=scatter*(fill*lightScale.y/1.38f*(.044f+.89f*day(f))+.043f*sun);
+    }else if(lake){
         // Keep the same short waves as the live refraction and the
         // same sky, exposure, medium and Fresnel term as the horizon.
         float3 crest=waveNormal(p,f);
@@ -438,7 +479,7 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
         }else if((m>>27)&&zInfo.z>0.f&&!partial){
             float width=2.f*z*f.now.ahead.w*f.sample.w/max(.12f,abs(dot(n,d)));
             pigment=surveyPigment(m,p,width,palette,means,atlas);
-        }else if(m>>27){
+        }else if((m>>27)&&!cover){
             // Coarse pages store a mean block pigment. Calibrate the
             // low-pass reflectance to the measured canopy and grass.
             if(k==5u&&!partial)pigment*=float3(.29f,.312f,.248f);
@@ -456,7 +497,36 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
             float reach=smoothstep(84.f,252.f,dist);
             diffuse+=float3(.101f,.087f,.068f)*reach*(1.f-facing)*day(f);
         }
-        if(k==5u||k==7u||k==8u){
+        // The near pass uses daylight diffuse reflectance and a shoulder
+        // for highlights. Reconstruct the same response on the unfogged
+        // atlas sample in the transition and beyond it. Retain the field
+        // response for night, storms, eclipse, emissive and distant haze.
+        bool foliage=k==5u||k==7u||k==8u;
+        if(!partial&&f.transit.w==0.f&&(k<=5u||foliage||k==11u||k==13u)){
+            daylight=day(f)*(1.f-smoothstep(.0f,.65f,f.climate.x))*
+                     (1.f-smoothstep(180.f,540.f,dist));
+            float3 base=pow(max(pigment,.00001f),float3(.84f));
+            float3 key=mix(float3(1.f,.81f,.53f),float3(1.f,.495f,.16f),f.climate.w);
+            // Crossed grass quads stand in for a cluster of thin blades.
+            // Evaluate their mean response instead of lighting one of the
+            // two diagonals like a sunlit wall. The latter sparkles with yaw.
+            float angle=saturate(facing*.95f+.05f);
+            if(k==5u){
+                angle=.22f+.62f*abs(dot(n,f.sun.xyz));
+                key*=float3(1.10f,1.f,.76f);
+            }else if(foliage){
+                angle=.14f+.25f*max(0.f,f.sun.y);
+                base*=.76f;
+            }
+            float3 ambient=float3(.47f,.713f,1.105f)*(.9f+.20f*n.y);
+            ambient+=float3(.38f,.41f,.18f)*max(-n.y,0.f);
+            float3 lit=ambient*(lightScale.y/1.38f)*shade+
+                       key*(3.1f*angle+.10f)*(lightScale.x/.96f)*skySun;
+            matched=base*lit*(f.now.up.w/1.12f);
+            if(foliage)matched*=lightScale.z/1.32f;
+            matched+=pigment*lamp*lamp*float3(1.65f,1.17f,.67f);
+        }
+        if(foliage){
             bool canopy=k==5u;
             facing=(canopy?.27f:.13f)+(canopy?.71f:.45f)*abs(dot(f.sun.xyz,n));
             float leaf=canopy?lightScale.z:.86f;
@@ -468,18 +538,31 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
         c+=pigment*lamp*lamp*float3(1.65f,1.17f,.67f);
     }
     float3 air=transmittance(f.now.eye.xyz,p,dist,f);
-    float3 color=mix(f.transit.w>0.f?transitHaze(d,p,f):horizonSky(d,f),c,air);
+    float3 horizonColor=f.transit.w>0.f?transitHaze(d,p,f):horizonSky(d,f);
+    float3 color=mix(horizonColor,c,air);
     float value=min(31000.f,z);
     float exposure=f.now.up.w*mix(1.91f,1.f,day(f));
-    half3 rgb=half3(display(color,exposure));
+    float3 mapped=0.f;
+    if(daylight<1.f)mapped=display(color,exposure);
+    if(daylight>0.f){
+        float3 top=max(0.f,matched-.57f);
+        float3 near=sqrt(min(matched,.57f)+top/(1.f+2.32f*top));
+        near=saturate(mix(float3(dot(near,float3(.2126f,.7152f,.0722f))),near,1.11f));
+        float3 horizon=display(horizonColor,exposure);
+        mapped=mix(mapped,mix(horizon,near,air),daylight);
+    }
+    half3 rgb=half3(mapped);
     // Preserve the color precision and signed water distance. Negative
     // red marks real remote faces in the shared distant depth interval.
     // A tower can have no observed neighbors at this height.
     // On a verified liquid receiver the sign also tells the composite
     // that near details have already been shaded into this exact ray.
-    if((sheet&&lake)||(measured&&(fallback||(m&(1u<<26)))))
+    // With a complete survey and positive depth, the same sign bit
+    // requests the shorter blend for a verified live crown.
+    if(crown||(sheet&&lake)||(measured&&(fallback||(m&(1u<<26)))))
         rgb.r=-max(rgb.r,half(.00006103515625f));
-    result.write(half4(rgb,half(lake?-value:value)),q);
+    if(cascade&&own)rgb.g=-max(rgb.g,half(.00006103515625f));
+    result.write(half4(rgb,half((lake||cascade)?-value:value)),q);
 }
 // A 60-block interval in either direction fits in 7 bits per axis.
 // The camera may move at most four blocks between matched frames, so

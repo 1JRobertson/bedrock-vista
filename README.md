@@ -2,7 +2,7 @@
 
 **Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
-[Build and contribute](CONTRIBUTING.md) · [Vista 171 results](BENCHMARKS.md#vista-171-shadows-and-native-output) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
+[Build and contribute](CONTRIBUTING.md) · [Vista 179 results](BENCHMARKS.md#vista-179-waterfalls-and-block-edges) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
 
 On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
 
@@ -36,7 +36,9 @@ Horizon is a standalone macOS viewer built on the same rendering technology. Pic
 
 On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** during a flight with full 512-chunk coverage. With individual block tops enabled throughout, it averaged **138.48 FPS**. [See the test setup, frame times and separate live-game measurements.](BENCHMARKS.md)
 
-## Build the Vista 171 renderer
+## Build the Vista 179 renderer
+
+Vista 179 keeps distant waterfalls visible as nearby terrain loads and softens shimmer along block edges. It also includes the Elytra tracking and grass fixes from the earlier flight tests. [See the flight results and remaining limitations.](BENCHMARKS.md#vista-179-waterfalls-and-block-edges)
 
 The [renderer source](renderer/) is available for personal builds, modifications and contributions. On an Apple Silicon Mac with macOS 15 or newer, Python 3.9+ and the Apple command line tools, run the following from the repository root.
 

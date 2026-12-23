@@ -21,7 +21,9 @@ For a quick check on other systems, `python3 tools/build.py --headers` assembles
 | If you're working on | Start here | Focused test |
 | --- | --- | --- |
 | Position above the sea | [Wide.h](renderer/vista/Wide.h) and [ProfileBook.h](renderer/vista/ProfileBook.h) | Seabed |
-| Terrain retained while flying | [Travel.inc](renderer/vista/Travel.inc) and [Memory.inc](renderer/vista/Memory.inc) | Travel, Flight |
+| Terrain during fast flight and Elytra descent | [Flight.h](renderer/vista/Flight.h) and [Client.inc](renderer/vista/Client.inc) | Flight, Travel |
+| Waterfalls and distant block edges | [Composite.metal](renderer/vista/Composite.metal) and [Light.metal](renderer/light/Light.metal) | Motion |
+| Grass and foliage | [Plants.metal](renderer/vista/Plants.metal) and [Materials.metal](renderer/vista/Materials.metal) | Brush, Surface |
 | Shadows while turning | [Strata.metal](renderer/vista/Strata.metal) and [Renderer.inc](renderer/light/Renderer.inc) | Shadow |
 | Draw calls and surfaces | [Batches.inc](renderer/vista/Batches.inc) and [Surface.inc](renderer/vista/Surface.inc) | Batches, Surface |
 | Water and the distant shore | [Vista.metal](renderer/vista/Vista.metal) and [Refraction.metal](renderer/vista/Refraction.metal) | Refraction, Weather |

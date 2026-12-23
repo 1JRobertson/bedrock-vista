@@ -3,10 +3,14 @@
 // this command queue and resolution. Live geometry, indirect transport,
 // water and weather still execute on every frame, even on an exact hit.
 static BOOL vistaSameField(VistaState* v,LightPass* p,VistaFrame frame){
-    if(!v->fieldReady||!v->map.columns||v->explore||!v->automatic||v->perDraw||p->gliding||
-       !v->shell||v->fieldShell!=v->shell||!p->atlas||v->materialAtlas!=p->atlas||
+    // Above the last terrain draw the projection uses only the saved
+    // material means. Never share it with an atlas-backed frame, even
+    // if the eye has not moved. Page uploads invalidate both paths.
+    if(!v->fieldReady||!v->map.columns||v->explore||!v->automatic||v->perDraw||
+       !v->shell||v->fieldShell!=v->shell||!p->atlas||v->fieldAirborne!=p->gliding||
+       (p->gliding?(p->draws||p->atlas!=v->zero||!v->airColors):v->materialAtlas!=p->atlas)||
        v->sequence%67==0||v->fieldGeneration!=v->generation||v->fieldRevision!=v->updated||
-       v->lastFrame-v->fieldTime>=50000000ull||v->fieldSequence+1!=v->sequence)return NO;
+       v->lastFrame-v->fieldTime>=(p->gliding?200000000ull:50000000ull)||v->fieldSequence+1!=v->sequence)return NO;
     VistaFrame old=v->fieldFrame;
     frame.now.eye.w=old.now.eye.w;
     frame.now.up.w=old.now.up.w;
@@ -18,8 +22,9 @@ static BOOL vistaSameField(VistaState* v,LightPass* p,VistaFrame frame){
            old.counts.z==frame.counts.z&&old.counts.w==frame.counts.w;
 }
 static void vistaRememberField(VistaState* v,LightPass* p,VistaFrame frame){
-    v->fieldReady=v->map.columns&&!v->explore&&v->automatic&&v->shell&&!p->gliding;
+    v->fieldReady=v->map.columns&&!v->explore&&v->automatic&&v->shell;
     if(!v->fieldReady)return;
+    v->fieldAirborne=p->gliding;
     v->fieldTime=v->lastFrame;
     v->fieldFrame=frame;
     v->fieldGeneration=v->generation;v->fieldRevision=v->updated;

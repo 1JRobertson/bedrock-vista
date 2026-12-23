@@ -2,6 +2,33 @@
 
 [Back to Bedrock Vista](README.md) · Apple M4 Pro Mac mini · 24 GB unified memory
 
+## Vista 179 waterfalls and block edges
+
+*December 22, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 1× sampling · 512-chunk survey setting · Golden Hour · hardware rays off*
+
+As we flew toward a waterfall, the game started drawing the nearby water while it was still the color of the fog. The waterfall briefly vanished. Vista 179 shades falling water consistently across the two views and blends in nearby detail between 61 and 34 blocks. Flat water keeps its own reflection and refraction.
+
+We flew toward the same cliff at the same angle on both builds. On the way back we held the camera facing the waterfall. The return recordings differed slightly in pitch and timing.
+
+| Measurement | Vista 178 | Vista 179 |
+| --- | ---: | ---: |
+| Sky-colored waterfall in stills during approach | 4 of 26 | 0 of 34 |
+| Sky-colored waterfall in recorded frames on return | 76 of 356 | 0 of 359 |
+| Displayed FPS during approach | 59.5 | 59.9 |
+| Frame-to-frame color change at solid edges 92–129 blocks away, 90th percentile | 13/255 | 9/255 |
+
+We sampled a 16 × 32 pixel strip centered horizontally, starting 26 pixels above the screen center. We counted a flash when median red exceeded median blue by more than 30 on a 0–255 scale. The check covers the middle of this waterfall under this sky. Daylight and live hardware rays still need separate checks.
+
+For the edge measurement, we tracked the same visible block surfaces across frames. The single-sample filter softens horizontal and vertical depth steps while preserving texture changes on a flat face. Some shimmer remains. The [Motion test](tests/TestMotion.mm) checks both orientations, foreground objects and the waterfall blend using generated input.
+
+## Vista 174–178 flight and vegetation
+
+On fast descents, terrain can return briefly and disappear again before the game supplies a complete view. Vista 178 kept the calibrated cloud motion across those frames. The [Flight test](tests/TestFlight.m) exercises 1,380 camera positions, including repeated gaps and contradictory measurements. The [Travel test](tests/TestTravel.m) checks long steps, reordered terrain and when a stationary view can be reused.
+
+We flew three unboosted Elytra descents on Vista 178 with the same resolution, sampling and chunk settings as above. The two hardware ray runs covered 542 and 693 blocks from takeoff to landing, averaging 47.3 and 49.9 displayed FPS from the first chunk crossing. With rays off the flight covered 675 blocks and averaged 52.9 FPS. We found no gaps longer than 50 ms with three or more displayed frames missing terrain. Shorter flickers could still escape this check.
+
+Grass remained visible on the hillside approach as nearby terrain replaced the survey. We still see differences in jungle ground and rock color and some close foliage shimmer. These short flights do not establish performance over long journeys or at eight native chunks.
+
 ## Vista 171 shadows and native output
 
 *December 21, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 1× sampling · 512-chunk survey setting*

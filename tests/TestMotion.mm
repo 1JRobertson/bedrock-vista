@@ -53,6 +53,24 @@ kernel void fittedSweep(texture2d<float> raw [[texture(0)]],texture2d<float> g [
     result[i]=float4(stableTexel(q,hit,g.read(q),hit.a,float2(256,64),raw,g,s,pigment),1);
 }
 #endif
+#if !PREVIOUS
+// Each three-pixel tile has a single bright neighbor. Probe both edge
+// orientations and cases where the adjacent color must stay separate.
+kernel void stepTrial(texture2d<float> terrain [[texture(0)]], texture2d<float> raw [[texture(1)]],
+                      texture2d<float> geometry [[texture(2)]], device float4* result [[buffer(0)]],
+                      uint i [[thread_position_in_grid]]){
+    uint2 q=uint2(3*i+1,1);
+    float4 center=terrain.read(q);
+    float3 color=vistaStepColor(q,center,center.w,.1f,terrain,raw,geometry);
+    // The waterfall must take over before fog, but only for a matching
+    // translucent water face in front of the opaque scene.
+    float z=i==0?30.f:i==1?47.5f:90.f;
+    float4 flow=float4(.1f,i==3?.3f:-.3f,.5f,-z);
+    float weight=vistaWeight(flow,i==4?10.f:100.f,3.5f,i==5?z+2.f:z,
+                             float3(0,0,1),raw,float4(0),terrain,q);
+    result[i]=float4(color,weight);
+}
+#endif
 )metal";
 // Keep the resource layout identical to Scene up to the last constant.
 struct Camera {simd_float4x4 projection,view;RGBA cloud,sun,right,up,tuning,frame,weather,offset[2],liquid,transit;};
@@ -62,6 +80,48 @@ static id<MTLTexture> grid(id<MTLDevice> gpu,int w,int h,const RGBA* input){
     auto t=[gpu newTextureWithDescriptor:d];REQUIRE(t);
     [t replaceRegion:MTLRegionMake2D(0,0,w,h) mipmapLevel:0 withBytes:input bytesPerRow:w*sizeof(RGBA)];
     return t;
+}
+static void steps(id<MTLDevice> gpu,id<MTLCommandQueue> queue,id<MTLLibrary> lib){
+    constexpr int count=8,W=3*count,H=3;
+    RGBA terrain[H*W],raw[H*W]={},geometry[H*W]={};
+    for(int i=0;i<H*W;i++){
+        terrain[i]=RGBA{.25f,.25f,.25f,90.f};
+        raw[i].w=600.f;
+    }
+    for(int i=0;i<count;i++){
+        int q=W+3*i+1,neighbor=q+(i==1?W:1);
+        terrain[neighbor]=RGBA{.875f,.875f,.875f,92.f};
+        switch(i){
+            case 2: terrain[neighbor].w=90.f;break; // texture only
+            case 3: terrain[neighbor].w=-92.f;break; // water
+            case 4: raw[neighbor].w=8.f;break; // foreground
+            case 5: geometry[neighbor].w=3.5f;break; // translucent
+            case 6: terrain[q].w=30.f;break; // near
+            case 7: terrain[q-1].w=88.f;break; // constant depth slope
+        }
+    }
+    auto pipe=[gpu newComputePipelineStateWithFunction:[lib newFunctionWithName:@"stepTrial"] error:nil];
+    auto out=[gpu newBufferWithLength:count*sizeof(RGBA) options:MTLResourceStorageModeShared];
+    REQUIRE(pipe&&out);
+    auto cmd=queue.commandBuffer;
+    auto c=cmd.computeCommandEncoder;
+    [c setComputePipelineState:pipe];
+    [c setTexture:grid(gpu,W,H,terrain) atIndex:0];
+    [c setTexture:grid(gpu,W,H,raw) atIndex:1];
+    [c setTexture:grid(gpu,W,H,geometry) atIndex:2];
+    [c setBuffer:out offset:0 atIndex:0];
+    [c dispatchThreads:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(count,1,1)];
+    [c endEncoding];[cmd commit];[cmd waitUntilCompleted];
+    REQUIRE(cmd.status==MTLCommandBufferStatusCompleted);
+    auto result=static_cast<const RGBA*>(out.contents);
+    const float expected[]={0,.5f,1,0,0,0,1,1};
+    for(int i=0;i<count;i++){
+        REQUIRE(fabsf(result[i].w-expected[i])<.001f);
+        float value=result[i].x;
+        REQUIRE(i<2?(value>.25f&&value<.5625f):value==.25f);
+    }
+    REQUIRE(result[0].x==result[1].x);
+    puts("Waterfall transition, occlusion and horizontal and vertical edge controls passed.");
 }
 // Move a point-sampled stripe pattern in 1/32-texel increments. The
 // normal pass supplies the exact box integral across a 0.4-texel pixel.
@@ -262,6 +322,7 @@ int main(int argc,const char**){
             if(!previous)REQUIRE(fabs(r[39*W+x].x-1.1155f)<.002f);
         }
         puts("Water unchanged, steady light level retained");
+        if(!previous)steps(gpu,queue,lib);
         if(!previous&&[lib.functionNames containsObject:@"fittedSweep"])fitted(gpu,queue,lib);
         pan(gpu,queue,previous);
     }

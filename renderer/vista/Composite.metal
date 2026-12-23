@@ -164,6 +164,12 @@ inline float vistaWeight(float4 behind,float seen,float surface,float exactDepth
     bool surveyed=lake&&behind.r<0.f&&confidence.get_width()<=1;
     if(z<=1.f&&!surveyed)return 0.f;
     bool sky=seen>500.f;
+    // Waterfall sides are translucent but have no horizontal mirror.
+    // A negative green channel is emitted only for a current liquid
+    // triangle. Keep native detail close up and finish before game fog.
+    if(surface>=3.f&&surface<4.f&&lake&&behind.g<0.f&&
+       exactDepth<=seen*1.004f+.012f&&abs(z-exactDepth)<.014f+.003f*exactDepth)
+        return smoothstep(34.f,61.f,exactDepth*rayLength);
     // The depth buffer generally contains the lake bottom, not its
     // transparent upper face. Use the latter only when it is in front.
     bool water=surface>=4.f && exactDepth<=seen*1.004f+.012f;
@@ -180,7 +186,12 @@ inline float vistaWeight(float4 behind,float seen,float surface,float exactDepth
         if(seen*rayLength<44.f||seen+.14f+.012f*seen<min(exactDepth,z))return 0.f;
     }
     float dist=(sky&&!water?z:water?exactDepth:seen)*rayLength;
-    float weight=smoothstep(lake?24.f:23.f,lake?49.f:55.f,dist);
+    // A live leaf can change render batches around 40 blocks. Finish
+    // its lighting blend before that happens. Require a confirmed
+    // live depth so a cutout can never promote a background sample.
+    bool crown=!lake&&behind.r<0.f&&confidence.get_width()<=1&&accepted&&
+               abs(z-seen)<.014f+.003f*seen;
+    float weight=smoothstep(lake?24.f:23.f,lake?49.f:crown?40.f:55.f,dist);
     if(!sky&&!water&&z>seen+max(3.f,.08f*seen)&&surface<1.99f)return 0.f;
     // Sparse support smooths the artificial limit of a remembered
     // landscape. Directly matched game geometry has independent depth,
@@ -352,6 +363,42 @@ inline bool vistaPair(uint2 q,float4 scene,uint4 pair,float rear,float3 ray,
     }
     result=sum/float(taps);
     return true;
+}
+// The single-sample world has no partial coverage at voxel silhouettes.
+// Use a narrow tent across a step only. A smooth depth ramp (even on
+// grazing ground) and an isolated texture change have no support.
+inline float3 vistaStepColor(uint2 q,float4 center,float range,float pixelWidth,
+                             texture2d<float> terrain,texture2d<float> raw,
+                             texture2d<float> geometry){
+    float strength=smoothstep(39.f,78.f,range);
+    int2 size=int2(terrain.get_width(),terrain.get_height());
+    if(strength==0.f||any(q==0u)||any(int2(q)+1>=size))return center.rgb;
+    float3 delta=0.f;
+    float mass=0.f;
+    for(int i=0;i<2;i++){
+        int2 axis=i?int2(0,1):int2(1,0);
+        uint2 p=uint2(int2(q)-axis),r=uint2(int2(q)+axis);
+        float4 a=terrain.read(p),b=terrain.read(r);
+        // Never pull in clear pixels, water or a projected foreground
+        // object. Do not let one missing tap veto the other direction.
+        float slope=abs(a.w+b.w-2.f*center.w);
+        float bend=smoothstep(.14f,1.05f,slope/max(.025f,pixelWidth));
+        if(bend==0.f)continue;
+        for(uint j=0;j<2u;j++){
+            float4 hit=j?b:a;
+            if(hit.w<=1.f||hit.g<0.f)continue;
+            float3 diff=abs(hit.rgb)-center.rgb;
+            float contrast=dot(abs(diff),float3(.26f,.64f,.10f));
+            float w=bend*smoothstep(.038f,.135f,contrast);
+            if(w==0.f)continue;
+            uint2 at=j?r:p;
+            float surface=geometry.read(at).w,front=raw.read(at).w;
+            if(surface>=3.f||(front<500.f&&(surface<1.f||abs(front-hit.w)>.014f+.003f*front)))continue;
+            mass+=w;
+            delta+=diff*w;
+        }
+    }
+    return center.rgb+delta*(strength*min(.245f,.58f/max(mass,.01f)));
 }
 // The rear tap can see beyond the edge of a tree or ridge. An empty
 // game depth there may mean either sky or a much farther measured hill.
