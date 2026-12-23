@@ -2,6 +2,10 @@
 
 **Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
+**[Download the Vista 179 playtest (14 MB ZIP)](https://github.com/1JRobertson/bedrock-vista/releases/download/v179-preview.1/Vista-179-source.zip)** · [Setup](#play-on-your-mac) · [Release notes and checksum](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1)
+
+The preview builds a launcher on your Mac. Vista requires **Bedrock 26.60 and DXMT 0.80**. The named ZIP includes both the launcher and the renderer. GitHub’s automatic source archives contain the renderer alone.
+
 [Build and contribute](CONTRIBUTING.md) · [Vista 179 results](BENCHMARKS.md#vista-179-waterfalls-and-block-edges) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
 
 On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
@@ -11,6 +15,24 @@ On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an 
 *Silver Inlet at sunset, rendered in Horizon, Vista’s standalone Metal viewer. All images on this page show our original demo landscape.*
 
 [View the daylight scene](images/silver-inlet.png) · [Follow releases](https://github.com/1JRobertson/bedrock-vista/releases)
+
+## Play on your Mac
+
+You’ll need Apple Silicon, macOS 15 or later, Apple Command Line Tools and a Microsoft account that owns **Minecraft for Windows**. Minecraft is a separate download. A fresh setup needs internet and at least 12 GiB of free space. It may install Rosetta, Homebrew and build tools.
+
+1. Save and quit Minecraft and back up your worlds. Extract [Vista-179-source.zip](https://github.com/1JRobertson/bedrock-vista/releases/download/v179-preview.1/Vista-179-source.zip) to a permanent folder without spaces, such as `~/Vista-179`.
+2. Open **Play.command**. Choose **1** for a new setup or **2** to reuse a trusted Bedrock for Mac source folder containing `Start.command`, `game` and `runtime`. Keep the folder after setup. New installations store game data and worlds inside it.
+3. Open **Player/Bedrock for Mac.app**, select **Vista** and press **Play**. Try a disposable Creative world first. Save and fully quit before changing worlds, toggling hardware rays or switching back to **Standard**.
+
+**Already have Bedrock for Mac?** You can check compatibility before building. From the extracted folder, replace the example path with your own.
+
+```sh
+./Play.command --check --host "$HOME/git/bedrock-mac"
+```
+
+The ZIP includes `AGENTS.md` for command-line setup. A fresh Microsoft download may be a different game version. If Vista rejects it, keep your installation and use Standard through the original `Start.command`. Please [report the version](https://github.com/1JRobertson/bedrock-vista/issues/new/choose).
+
+The playtest starts with an empty terrain cache each session. Fly away from a landmark and look back. The 512-chunk survey below is a separate test. See [what we verified and what still needs testing](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1).
 
 ## How far can you see?
 
@@ -48,11 +70,7 @@ python3 tools/build.py --test
 
 This builds the native renderer library and runs eleven tests using generated scenes and data. You can work on water, terrain, lighting or frame output without installing Minecraft. [Find a starting point and send a pull request.](CONTRIBUTING.md)
 
-## Availability
-
-**Playable builds of Vista and Horizon are in private preview.** This repository contains the Vista renderer library. The game host, launcher and Minecraft files are separate. Official builds will appear under [Releases](https://github.com/1JRobertson/bedrock-vista/releases).
-
-To play today, [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac) runs a separately owned copy of Minecraft for Windows on macOS. Its public release runs independently of Vista. Vista is built for Bedrock Edition and does not load Java Edition shader packs.
+The [playtest ZIP](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1) includes a Vista-enabled version of [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac). The standalone Horizon viewer remains in private preview.
 
 ## Contact
 
