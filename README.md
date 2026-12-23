@@ -2,7 +2,7 @@
 
 **Hardware ray tracing and long-distance terrain for Minecraft Bedrock on Apple Silicon Macs.**
 
-**[Download the Vista 179 playtest (14 MB ZIP)](https://github.com/1JRobertson/bedrock-vista/releases/download/v179-preview.1/Vista-179-source.zip)** · [Setup](#play-on-your-mac) · [Release notes and checksum](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1)
+**[Download the Vista 180 public alpha (14.5 MB ZIP)](https://github.com/1JRobertson/bedrock-vista/releases/download/v180-preview.1/Vista-180-source.zip)** · [Setup](#play-on-your-mac) · [Release notes and checksum](https://github.com/1JRobertson/bedrock-vista/releases/tag/v180-preview.1)
 
 The preview builds a launcher on your Mac. Vista requires **Bedrock 26.60 and DXMT 0.80**. The named ZIP includes both the launcher and the renderer. GitHub’s automatic source archives contain the renderer alone.
 
@@ -20,9 +20,11 @@ On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an 
 
 You’ll need Apple Silicon, macOS 15 or later, Apple Command Line Tools and a Microsoft account that owns **Minecraft for Windows**. Minecraft is a separate download. A fresh setup needs internet and at least 12 GiB of free space. It may install Rosetta, Homebrew and build tools.
 
-1. Save and quit Minecraft and back up your worlds. Extract [Vista-179-source.zip](https://github.com/1JRobertson/bedrock-vista/releases/download/v179-preview.1/Vista-179-source.zip) to a permanent folder without spaces, such as `~/Vista-179`.
+1. Save and quit Minecraft and back up your worlds. Extract [Vista-180-source.zip](https://github.com/1JRobertson/bedrock-vista/releases/download/v180-preview.1/Vista-180-source.zip) to a permanent folder without spaces, such as `~/Vista-180`.
 2. Open **Play.command**. Choose **1** for a new setup or **2** to reuse a trusted Bedrock for Mac source folder containing `Start.command`, `game` and `runtime`. Keep the folder after setup. New installations store game data and worlds inside it.
 3. Open **Player/Bedrock for Mac.app**, select **Vista** and press **Play**. Try a disposable Creative world first. Save and fully quit before changing worlds, toggling hardware rays or switching back to **Standard**.
+
+**Upgrading from Vista 179?** Extract 180 into a new folder. Keep the old folder and choose **2** to reuse the same installation. If you originally chose new setup in 179, select the old `Vista-179/bedrock-mac` folder. It holds your game and saves.
 
 **Already have Bedrock for Mac?** You can check compatibility before building. From the extracted folder, replace the example path with your own.
 
@@ -32,7 +34,7 @@ You’ll need Apple Silicon, macOS 15 or later, Apple Command Line Tools and a M
 
 The ZIP includes `AGENTS.md` for command-line setup. A fresh Microsoft download may be a different game version. If Vista rejects it, keep your installation and use Standard through the original `Start.command`. Please [report the version](https://github.com/1JRobertson/bedrock-vista/issues/new/choose).
 
-The playtest starts with an empty terrain cache each session. Fly away from a landmark and look back. The 512-chunk survey below is a separate test. See [what we verified and what still needs testing](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1).
+The playtest starts with an empty terrain cache each session. Fly away from a landmark and look back. The 512-chunk survey below is a separate test. See [what we verified and what still needs testing](https://github.com/1JRobertson/bedrock-vista/releases/tag/v180-preview.1).
 
 ## How far can you see?
 
@@ -60,7 +62,7 @@ On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** duri
 
 ## Build the Vista 180 renderer
 
-The renderer on `main` is ahead of the **Vista 179 playtest ZIP**. Vista 180 steadies foliage lighting as nearby chunks load and reduces bright outlines around trees. It also changes how sunlight moves across shallow riverbeds, softens the evening sun and adds detail to the aurora and its reflection. [See the repeat flight and remaining limitations.](BENCHMARKS.md#vista-180-jungle-flight)
+Vista 180 steadies foliage lighting as nearby chunks load and reduces bright outlines around trees. It also changes how sunlight moves across shallow riverbeds, softens the evening sun and adds detail to the aurora and its reflection. [See the repeat flight and remaining limitations.](BENCHMARKS.md#vista-180-jungle-flight)
 
 The [renderer source](renderer/) is available for personal builds, modifications and contributions. On an Apple Silicon Mac with macOS 15 or newer, Python 3.9+ and the Apple command line tools, run the following from the repository root.
 
@@ -70,7 +72,7 @@ python3 tools/build.py --test
 
 This builds the native renderer library and runs eleven tests using generated scenes and data. You can work on water, terrain, lighting or frame output without installing Minecraft. [Find a starting point and send a pull request.](CONTRIBUTING.md)
 
-The [playtest ZIP](https://github.com/1JRobertson/bedrock-vista/releases/tag/v179-preview.1) includes a Vista-enabled version of [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac). The standalone Horizon viewer remains in private preview.
+The [playtest ZIP](https://github.com/1JRobertson/bedrock-vista/releases/tag/v180-preview.1) includes a Vista-enabled version of [Bedrock for Mac](https://github.com/1JRobertson/bedrock-mac). The standalone Horizon viewer remains in private preview.
 
 ## Contact
 
