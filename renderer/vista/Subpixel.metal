@@ -200,3 +200,104 @@ kernel void blCheckSubpixel(texture2d<half,access::read> spatial [[texture(0)]],
     if(!ok)atomic_fetch_add_explicit(&counts[7],1u,memory_order_relaxed);
 }
 #endif
+
+#if BL_VISTA
+// History contains resolved world RGB and positive camera-space depth.
+// It is never populated by the UI, hand, untracked geometry or reflections.
+// The first two views have the same layout as VistaFrame in Client.inc.
+struct BLView {float4 eye,ahead,right,up;};
+struct BLViews {BLView now,prior;};
+inline float trackedDepth(uint2 q,texture2d<half,access::read> raw,
+                          texture2d<half,access::read> faces,texture2d<half,access::read> field){
+    float front=raw.read(q).w;
+    float face=faces.read(q).w;
+    if(face>=3.f)return 0.f;
+    float farZ=field.read(q).w;
+    if(farZ<0.f)return 0.f;
+    if(front>=500.f)return farZ>1.f?farZ:0.f;
+    // A submitted foreground without a terrain face can be a moving mob.
+    if(face<1.f||front<1.25f)return 0.f;
+    return front;
+}
+inline float3 reprojectBlock(float2 uv,float z,constant BLViews& f){
+    float2 xy=uv*float2(2,-2)+float2(-1,1);
+    float3 ray=f.now.ahead.xyz+f.now.right.xyz*(xy.x*f.now.right.w)
+              +f.now.up.xyz*(xy.y*f.now.ahead.w);
+    float3 p=ray*z+(f.now.eye.xyz-f.prior.eye.xyz);
+    float depth=dot(p,f.prior.ahead.xyz);
+    float2 v=float2(dot(p,f.prior.right.xyz)/f.prior.right.w,
+                     dot(p,f.prior.up.xyz)/f.prior.ahead.w);
+    return float3(.5f+v*float2(.5f,-.5f)/max(.01f,depth),depth);
+}
+inline float4 trackedColor(float2 pos,float expected,texture2d<half,access::read> last){
+    int2 lo=int2(floor(pos));
+    float2 f=fract(pos);
+    float3 rgb=0.f;
+    float sum=0.f;
+    // Test depth before interpolation so even a single sky texel cannot
+    // pull an outline into the moving canopy.
+    float limit=min(.65f,.035f+.0035f*expected);
+    for(int i=0;i<4;i++){
+        int2 d=int2(i&1,i>>1);
+        float4 sample=float4(last.read(uint2(lo+d)));
+        float2 b=mix(1.f-f,f,float2(d));
+        float w=b.x*b.y*(1.f-smoothstep(.5f*limit,limit,abs(sample.a-expected)));
+        rgb+=w*sample.rgb;
+        sum+=w;
+    }
+    return float4(rgb/max(sum,.0001f),sum);
+}
+kernel void blStableTerrain(texture2d<half,access::read> scene [[texture(0)]],
+                            texture2d<half,access::read> raw [[texture(1)]],
+                            texture2d<half,access::read> faces [[texture(2)]],
+                            texture2d<half,access::read> field [[texture(3)]],
+                            texture2d<half,access::read> prior [[texture(4)]],
+                            texture2d<half,access::write> next [[texture(5)]],
+                            constant BLViews& f [[buffer(0)]],constant uint& valid [[buffer(1)]],
+                            device const uint *medium [[buffer(2)]],uint2 q [[thread_position_in_grid]]){
+    uint2 size=uint2(scene.get_width(),scene.get_height());
+    if(any(q>=size))return;
+    float3 rgb=float3(scene.read(q).rgb);
+    float z=medium[1]==0xffffffffu?trackedDepth(q,raw,faces,field):0.f;
+    if(z<=0.f||!valid||any(q==0u)||any(q+1u>=size)){
+        next.write(half4(half3(rgb),half(z)),q);return;
+    }
+    float3 prev=reprojectBlock((float2(q)+.5f)/float2(size),z,f);
+    float2 pos=prev.xy*float2(size)-.5f;
+    if(prev.z>.5f&&all(pos>=0.f)&&all(pos<float2(size-1u))){
+        float4 old=trackedColor(pos,prev.z,prior);
+        float motion=length(pos-float2(q));
+        // Do not slowly soften a stopped camera, or smear a fast cut.
+        float strength=smoothstep(.008f,.15f,motion)*(1.f-smoothstep(28.f,66.f,motion))
+                      *smoothstep(.08f,.60f,old.a);
+        if(strength>0.f){
+            float3 low=rgb,high=rgb,mean=0.f,square=0.f;
+            for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                uint2 at=uint2(int2(q)+int2(x,y));
+                float3 tap=float3(scene.read(at).rgb);
+                low=min(low,tap);high=max(high,tap);
+                mean+=tap;square+=tap*tap;
+            }
+            mean*=1.f/9.f;
+            float3 sigma=sqrt(max(0.f,square*(1.f/9.f)-mean*mean));
+            float3 radius=1.25f*sigma+.004f;
+            float3 held=clamp(old.rgb,max(low,mean-radius),min(high,mean+radius));
+            float3 diff=abs(old.rgb-held);
+            float changed=max(diff.x,max(diff.y,diff.z));
+            // A cut, block edit or change of illumination must win immediately.
+            float react=1.f-smoothstep(.025f,.13f,changed);
+            float alpha=mix(.56f,.82f,smoothstep(4.f,32.f,z));
+            rgb=mix(rgb,held,alpha*strength*react);
+        }
+    }
+    next.write(half4(half3(rgb),half(z)),q);
+}
+// Commit before the game's fence. Preserve sample alpha and leave every
+// untracked sample untouched rather than replacing it with a resolved pixel.
+fragment LitSurface blPublish(float4 position [[position]],float4 base [[color(0)]],
+                              texture2d<half,access::read> filtered [[texture(0)]]){
+    float4 h=float4(filtered.read(uint2(position.xy)));
+    float4 c=h.a>0.f?float4(h.rgb,base.a):base;
+    return LitSurface{c,c};
+}
+#endif

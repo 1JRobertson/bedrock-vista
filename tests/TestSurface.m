@@ -295,6 +295,64 @@ static void drawMirrors(id<MTLDevice> gpu,id<MTLLibrary> lib){
         printf("Mirror draw %u-bit state %d, covered %u + %u, %u differences\n",wide?32:16,state,half[0],half[1],n[1]);
     }
 }
+// Move a fence by half a pixel per draw. The first two bands represent
+// submitted geometry and the horizon. A third changes depth each frame.
+static void checkTemporal(id<MTLDevice> gpu,id<MTLLibrary> lib){
+    enum { SX=64,SY=28,N=SX*SY };
+    Real4 live[N]={},geom[N]={},field[N]={},readback[N]={};
+    RGB8 frame[N]={};
+    id<MTLTexture> history[2];
+    for(int i=0;i<2;i++)history[i]=uploadImage(gpu,SX,SY,MTLPixelFormatRGBA16Float,NULL,0);
+    id<MTLComputePipelineState> pipeline=vistaKernel(gpu,lib,@"blStableTerrain");
+    id<MTLRenderPipelineState> publish=newPSO(gpu,lib,@"blTriangle",@"blPublish",MTLPixelFormatRGBA8Unorm,0,4);
+    id<MTLCommandQueue> queue=[gpu newCommandQueue];
+    CHECK_PIXEL(pipeline&&publish&&queue);
+    double before=0,after=0;
+    int n=0;
+    for(unsigned i=0;i<28;i++)@autoreleasepool{
+        for(unsigned j=0;j<N;j++){
+            unsigned y=j/SX,x=j%SX;
+            live[j][3]=y<5?512:y<11?32:y<16?(i&1?32:24):y<21?18:600;
+            geom[j][3]=y<5?0:y<16?1:y<21?4:0;
+            field[j][3]=y<5?32:0;
+            unsigned value=(x+(i/2))%2?178:78;
+            if(i==25)value=32;
+            frame[j][0]=value;frame[j][1]=128;frame[j][2]=128;frame[j][3]=255;
+        }
+        VistaView view={{0,0,0,1},{0,0,-1,1},{1,0,0,1},{0,1,0,1}};
+        VistaView views[2]={view,view};
+        views[0].eye.x=.5f;
+        unsigned valid=i!=0&&i!=24;
+        unsigned medium[2]={0,i==26?0:UINT32_MAX};
+        id<MTLTexture> src=uploadImage(gpu,SX,SY,MTLPixelFormatRGBA8Unorm,frame,sizeof(RGB8));
+        id<MTLTexture> raw=uploadImage(gpu,SX,SY,MTLPixelFormatRGBA16Float,live,sizeof(Real4));
+        id<MTLTexture> g=uploadImage(gpu,SX,SY,MTLPixelFormatRGBA16Float,geom,sizeof(Real4));
+        id<MTLTexture> far=uploadImage(gpu,SX,SY,MTLPixelFormatRGBA16Float,field,sizeof(Real4));
+        id<MTLCommandBuffer> cmd=queue.commandBuffer;
+        id<MTLComputeCommandEncoder> e=cmd.computeCommandEncoder;
+        [e setComputePipelineState:pipeline];[e setTexture:src atIndex:0];
+        [e setTexture:raw atIndex:1];[e setTexture:g atIndex:2];[e setTexture:far atIndex:3];
+        [e setTexture:history[(i+1)%2] atIndex:4];[e setTexture:history[i%2] atIndex:5];
+        [e setBytes:views length:sizeof(views) atIndex:0];[e setBytes:&valid length:4 atIndex:1];
+        [e setBytes:medium length:sizeof(medium) atIndex:2];
+        [e dispatchThreads:MTLSizeMake(SX,SY,1) threadsPerThreadgroup:MTLSizeMake(8,8,1)];
+        [e endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        CHECK_PIXEL(cmd.status==MTLCommandBufferStatusCompleted);
+        [history[i%2] getBytes:readback bytesPerRow:SX*sizeof(Real4) fromRegion:MTLRegionMake2D(0,0,SX,SY) mipmapLevel:0];
+        for(int y=2;y<SY-2;y++)for(int x=4;x<SX-4;x++){
+            unsigned j=y*SX+x;
+            int shown=(int)roundf(readback[j][0]*255.f),input=frame[j][0];
+            if(!valid||y>=11||i>=25)CHECK_PIXEL(shown==input);
+            if(i==26||y>=16)CHECK_PIXEL(readback[j][3]==0);
+            if(y<11&&i>2&&i<24){
+                before+=abs(input-128);after+=abs(shown-128);n++;
+            }
+        }
+    }
+    CHECK_PIXEL(n>0&&after<.3*before);
+    printf("Moving fence alias error %.2f -> %.2f. Sky, water, cut, edits and disocclusion unchanged.\n",before/n,after/n);
+}
+
 static void testPattern(id<MTLDevice> gpu,MTLPixelFormat fmt,int samples,unsigned width,unsigned height,BOOL useMap){
     id<MTLCommandQueue> queue=[gpu newCommandQueue];
     RGB8* basis=calloc(width*height,sizeof(*basis));
@@ -356,6 +414,7 @@ static void testPattern(id<MTLDevice> gpu,MTLPixelFormat fmt,int samples,unsigne
     if(!lib)fprintf(stderr,"Surface compile %.512s\n",error.localizedDescription.UTF8String);
     CHECK_PIXEL(lib);
     if(samples==2&&width==W){testLedges(gpu,lib);testStripes(gpu,lib);testNear(gpu,lib);}
+    if(samples==4)checkTemporal(gpu,lib);
     if(samples==1){testMirror(gpu,lib);drawMirrors(gpu,lib);}
     BLDetail* d=makeFineSurface(gpu,lib,samples,width,height);
     CHECK_PIXEL(d&&d->world.width==width&&d->world.height==height);

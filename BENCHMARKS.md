@@ -2,6 +2,21 @@
 
 [Back to Bedrock Vista](README.md) · Apple M4 Pro Mac mini · 24 GB unified memory
 
+## Vista 181 terrain shimmer
+
+*December 23, 2026 · Bedrock 26.60 · M4 Pro · 1683 × 944 · 6 native chunks · pre-surveyed world · hardware rays on · 4× MSAA*
+
+When the camera moves, thin leaves and distant blocks can flicker. Vista 181 uses the camera and depth to find the same surface in the previous frame. It discards old color where the view reveals a new surface. Fine textures can look softer in motion.
+
+We recorded each view immediately before and after the new filter on the same draw. We aligned consecutive images for camera motion and removed the local average brightness. The numbers below show the mean share of pixels where the remaining brightness changed by at least 10 levels out of 255 in a selected area.
+
+| Area | Frame pairs | Before filtering | With filtering |
+| --- | ---: | ---: | ---: |
+| Jungle bamboo | 252 | 6.38% | 2.20% |
+| Cliff above the waterfall | 216 | 13.24% | 2.01% |
+
+These results cover two areas in a separate capture build. The public alpha starts with an empty terrain map. The capture used a world mapped in advance and a fixed sample count. The [Surface test](tests/TestSurface.m) moves a generated fence by half a pixel per frame and checks camera resets, depth changes, edits, sky and water.
+
 ## Vista 180 jungle flight
 
 *December 23, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 512-chunk survey setting · Golden Hour · hardware rays off*
