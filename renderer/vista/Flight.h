@@ -40,8 +40,49 @@ static inline int vistaLens(const VistaCloud* c){
     return simd_length(c->offset)<1450.f&&simd_length(c->fog)<4.f&&c->fog.w==1.f;
 }
 static inline double vistaWrap(double x){return x-16.*round(x/16.);}
+// Estimate velocity from the accepted camera track only. Never advance
+// the eye by dead reckoning. Use this as a tie breaker when the cell
+// offsets on a delayed terrain frame admit several translations.
+typedef struct {simd_float3 speed;float span;} VistaCourse;
+static inline void vistaCourseUpdate(VistaCourse* course,simd_float3 measured,float dt){
+    if(!(dt>0.f&&dt<.12f&&simd_length(measured)<4.f)){
+        *course=(VistaCourse){0};return;
+    }
+    float portion=fminf(1.f,dt/.18f);
+    course->speed=course->speed*(1.f-portion)+measured*(portion/dt);
+    course->span=fminf(.5f,course->span+dt);
+}
+static inline int vistaCourseStep(VistaCourse course,simd_float3 wrapped,float dt,simd_float3* result){
+    if(!(course.span>=.32f&&dt>=.10f&&dt<.60f))return 0;
+    simd_float3 expected=course.speed*dt,step=wrapped;
+    if(!(simd_length(expected)>3.f&&simd_length(course.speed)<=72.f))return 0;
+    for(unsigned i=0;i<3;i++)step[i]+=16.f*roundf((expected[i]-wrapped[i])/16.f);
+    if(!(simd_distance(expected,step)<fminf(3.8f,1.f+7.f*dt)&&
+         simd_length(step)<fminf(32.f,72.f*dt)))return 0;
+    *result=step;return 1;
+}
+// When terrain returns after a high glide there may be just a handful
+// of sections, too few for a reliable comparison of the two draw lists.
+// Check their translation against the last continuous sky measurement.
+// Never seed a position or cross generations. Resolving a 16-block
+// wrap additionally requires an established, consistent course.
+static inline int vistaLanding(const VistaFlight* lock,const VistaCloud* c,
+                               simd_float3 previous,simd_float3 step,uint64_t last,
+                               uint64_t now,unsigned generation,int course){
+    if(!last||lock->stamp!=last||now<=last||now-last>=(course?600000000ull:340000000ull)||
+       !lock->ground||lock->generation!=generation||!vistaLens(c))return 0;
+    double dt=(now-last)*1.e-9;
+    simd_float3 d=lock->previous-c->offset;
+    // On the first few terrain frames the wind is still calibrating.
+    // Bound its possible travel only on the east axis.
+    double wind=lock->measurements?lock->rate*dt:0.;
+    double tolerance=lock->measurements?.18+.1*dt:.08+3.2*dt;
+    return simd_length(step)<=fmin(course?32.:7.75,fmax(1.65,72.*dt))&&
+           fabs(lock->plane-c->offset.y-previous.y-step.y)<.03&&
+           fabs(vistaWrap(d.z-step.z))<.03&&fabs(vistaWrap(d.x+wind-step.x))<tolerance;
+}
 static inline int vistaWind(VistaFlight* lock,const VistaCloud* c,simd_float3 eye,
-                            uint64_t now,unsigned generation){
+                            uint64_t now,unsigned generation,simd_float3 previous,uint64_t last){
     if(!vistaLens(c)||!isfinite(simd_length(eye)))return 0;
     simd_float3 o=c->offset;
     float plane=o.y+eye.y;
@@ -49,7 +90,15 @@ static inline int vistaWind(VistaFlight* lock,const VistaCloud* c,simd_float3 ey
     // boundary. Validate it with the actual eye before accepting drift.
     if(fabs(vistaWrap((double)eye.z+o.z))>.01||fabs(vistaWrap(plane-.33))>.01)return 0;
     double phase=(double)o.x+eye.x;
-    if(lock->generation!=generation||!lock->ground||now<=lock->ground||
+    // Terrain can return for just one frame at a time on a descent.
+    // Restart the phase interval on verified re-entry, keeping the
+    // measured wind for the next sky frame. The ground interval alone
+    // can be many seconds long and span several full cloud grid wraps.
+    if(lock->stamp>lock->ground&&lock->measurements>=2&&now>last&&now-last<=225000000ull&&
+       fabsf(lock->plane-plane)<=.012f&&
+       vistaLanding(lock,c,previous,eye-previous,last,now,generation,0)){
+        lock->sample=now;lock->phase=phase;
+    }else if(lock->generation!=generation||!lock->ground||now<=lock->ground||
        now-lock->ground>350000000ull||fabsf(lock->plane-plane)>.012f){
         *lock=(VistaFlight){.sample=now,.generation=generation,.phase=phase};
     }
@@ -104,7 +153,9 @@ static inline int vistaGlide(VistaFlight* lock,const VistaCloud* c,simd_float3 p
     double motion=fmin(1.,fmax(0.,(step-.012)/.025));
     dx*=fmax(motion,fmin(1.,fmax(0.,(fabs(dx)-guard)/(2.*guard))));
     simd_float3 eye={lock->eye.x+(float)dx,lock->plane-c->offset.y,lock->eye.z+(float)north};
-    if(!(simd_distance(eye,previous)<fmin(4.,fmax(.94,38.*elapsed))))return 0;
+    // A single Bedrock simulation tick can deliver a whole glide step
+    // even if the two surrounding display frames are only 16 ms apart.
+    if(!(simd_distance(eye,previous)<fmin(4.,fmax(1.65,70.*elapsed))))return 0;
     if(reset){
         if(still)lock->rest+=now-lock->window;
         lock->window=now;lock->steady=1;

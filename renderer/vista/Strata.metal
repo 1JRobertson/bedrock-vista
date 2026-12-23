@@ -69,11 +69,19 @@ inline uint vistaStemRun(device const uint* tile,uint at){
     }
     return 0u;
 }
+// Leave an overlap with the live plant meshes. The field is still
+// clipped independently at 55 blocks. Only surveyed crossed plants can
+// use the overlap, never hills, tree trunks, water or canopy.
+constant float vistaCoverStart=32.f;
+inline bool vistaCoverCard(uint m){
+    uint k=(m>>16)&31u;
+    return (m>>27)==1u&&(k==7u||k==8u)&&((m>>21)&7u)>=6u;
+}
 inline bool vistaReplaceCover(uint run,int2 cell,constant Frame& f){
     if(!run||vistaReed(run))return false;
     float3 base=float3(float(cell.x)+.5f,float((run>>9)&511u)-64.f,float(cell.y)+.5f);
     float3 view=base-f.now.eye.xyz;
-    return dot(view,view)>=55.f*55.f&&dot(view.xz,view.xz)<255.f*255.f;
+    return dot(view,view)>=vistaCoverStart*vistaCoverStart&&dot(view.xz,view.xz)<255.f*255.f;
 }
 // The preserved mesh treated sugar cane as a closed pillar. Only
 // replace one if its footprint has a known floor and the neighboring
@@ -151,8 +159,13 @@ vertex float4 vistaSunBlock(uint corner [[vertex_id]], uint i [[instance_id]],
     int2 a = cell + int2(facing.x, 0), b = cell + int2(0, facing.y);
     device const uint* ta = vistaColumnPage(a, f, ring);
     device const uint* tb = vistaColumnPage(b, f, ring);
-    uint ha = ta ? (ta[4 + vistaCell(a)] & 511u) : 0u;
-    uint hb = tb ? (tb[4 + vistaCell(b)] & 511u) : 0u;
+    // The tallest neighbor can be a floating crown. Clip a side only
+    // against solid material contiguous with its foot. Otherwise tree
+    // trunks and cliff sides vanish when their game section is culled.
+    uint ra = ta ? volumeRun(ta, vistaCell(a), int(low)) : 0u;
+    uint rb = tb ? volumeRun(tb, vistaCell(b), int(low)) : 0u;
+    uint ha = vistaOpaque((ra >> 18) & 63u) ? (ra & 511u) : 0u;
+    uint hb = vistaOpaque((rb >> 18) & 63u) ? (rb & 511u) : 0u;
     low = min(high, max(max(low, high - min(16u, high)), min(ha, hb)));
     uint bits = corner ^ (facing.x < 0 ? 1u : 0u) ^ (facing.y < 0 ? 4u : 0u);
     float3 p = float3(float(cell.x) + float(bits & 1u), float(bits & 2u ? high : low) - 64.f,

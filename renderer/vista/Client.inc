@@ -84,7 +84,10 @@ static_assert(sizeof(VistaFrame)==256 && sizeof(VistaDraw)==20,"GPU data format"
     uint64_t fieldTime;
     uint32_t fieldSequence,fieldGeneration,fieldRevision,fieldHits,fieldDraws;
     uint64_t statusAt;
-    BOOL fieldReady;
+    BOOL fieldReady,fieldAirborne,unchangedDraws;
+    // Only the serial observation worker reads this arena. A fresh
+    // request cannot begin until the preceding reader is finished.
+    id<MTLBuffer> observationArena;
     ReliefHeader reliefInfo;
     NSUInteger faceOffset,layerOffset,nearOffset;
     id<MTLAccelerationStructure> acceleration;
@@ -122,6 +125,7 @@ static_assert(sizeof(VistaFrame)==256 && sizeof(VistaDraw)==20,"GPU data format"
     VistaBand bands[5];
     V3 camera;
     VistaFlight flight;
+    VistaCourse course;
     NSMutableDictionary<NSNumber*,NSMutableData*> *saved;
     NSMutableSet<NSNumber*> *changes;
     NSMutableDictionary<NSNumber*,NSData*> *faces;
@@ -544,6 +548,39 @@ static BOOL vistaStationary(VistaState* v,LightPass* p,V3 motion,BOOL checkOrder
     *linked=*linked||(common>=8&&simd_length(high.xz-low.xz)>32.f);
     return same;
 }
+// Section origins give camera coordinates modulo 16. After a long
+// frame the shortest displacement can therefore point backwards. Use
+// an unchanged batch only to propose a displacement. Recheck it against
+// eight distinct ranges spread over the world before trusting it.
+static BOOL vistaFlightStep(VistaState* v,LightPass* p,V3 wrapped,float reach,V3* step){
+    unsigned size=(unsigned)(v->submission.length/sizeof(VistaDrawIdentity));
+    if(size<8||size>MaxDraws||v->priorBuffers.count!=2u*size)return NO;
+    const VistaDrawIdentity* old=v->submission.bytes;
+    unsigned budget=8192,tests=0;
+    V3 tried[4];
+    for(int i=0;i<p->draws;i++){
+        Batch b=p->batches[i];
+        if(!b.vertices||!b.indices||b.surface==3)continue;
+        for(unsigned j=0;j<size;j++){
+            if(!budget--)return NO;
+            if(old[j].first!=b.vertexOffset||old[j].start!=b.indexOffset||
+               old[j].indexCount!=b.count||old[j].vertexCount!=b.vertexCount||
+               old[j].kind!=b.surface)continue;
+            V3 delta=old[j].offset.xyz-b.offset.xyz;
+            if(!isfinite(simd_length(delta))||simd_length(delta)>reach)continue;
+            V3 candidate=wrapped;
+            for(int axis=0;axis<3;axis++)candidate[axis]+=16.f*roundf((delta[axis]-wrapped[axis])/16.f);
+            if(simd_length(delta-candidate)>.005f)continue;
+            BOOL seen=NO;
+            for(unsigned k=0;k<tests;k++)seen|=simd_all(candidate==tried[k]);
+            if(seen)continue;
+            if(vistaReordered(v,p,candidate)){*step=candidate;return YES;}
+            tried[tests++]=candidate;
+            if(tests==4)return NO;
+        }
+    }
+    return NO;
+}
 // A surveyed test world can recover the integral translation from
 // geometry. Explicit cues remain available for controlled measurements.
 // A fix from a previous discontinuity must not move the current camera.
@@ -557,23 +594,45 @@ static BOOL vistaCamera(VistaState *v,LightPass *p,Params s){
     BOOL linked=NO;
     BOOL priorLock=v->anchored&&v->relocalized&&!v->explore;
     BOOL checkOrder=priorLock&&(elapsed>=340000000ull||simd_length(motion)>.90f||v->conflicts);
-    BOOL identical=vistaStationary(v,p,motion,checkOrder,&linked);
+    float reachAfterHitch=fminf(32.f,72.f*(float)(elapsed*1.e-9));
+    BOOL recovered=priorLock&&v->tracking&&elapsed<750000000ull&&reachAfterHitch>=7.f&&
+                   p->draws>=32&&p->draws<=MaxDraws&&vistaFlightStep(v,p,motion,reachAfterHitch,&motion);
+    BOOL skyMatches=priorLock&&v->tracking&&!v->conflicts&&!v->anchorSerial&&v->automatic&&
+                    !p->gliding&&!memcmp(&p->view,&p->cloud.rotation,sizeof(Matrix))&&
+                    !memcmp(&p->projection,&p->cloud.projection,sizeof(Matrix));
+    V3 proposed;
+    BOOL course=!recovered&&skyMatches&&p->draws>0&&
+        vistaCourseStep(v->course,motion,elapsed*1.e-9f,&proposed)&&
+        vistaLanding(&v->flight,&p->cloud,v->camera,proposed,v->lastFrame,now,v->generation,1);
+    if(course)motion=proposed;
+    BOOL identical=vistaStationary(v,p,motion,checkOrder&&!recovered,&linked);
+    linked|=recovered;
+    v->unchangedDraws=identical&&priorLock&&linked&&!v->conflicts;
     int release=0;
     // A hitch during flight need not be a camera cut. The same patches
     // must independently agree on the translation across the gap.
     BOOL moving=v->tracking&&v->anchored&&v->relocalized&&!v->explore&&linked&&
-                elapsed<750000000ull&&simd_length(motion)<7.f;
+                elapsed<750000000ull&&(recovered||simd_length(motion)<7.f);
     // A pause over open water may leave no land to acquire again.
     // Beyond the short hold require every draw, both camera matrices,
     // all live buffer identities and independently spread patches.
     BOOL paused=priorLock&&linked&&!v->conflicts;
     BOOL held=v->tracking&&v->anchored&&identical&&elapsed>=340000000ull&&
               (elapsed<=3000000000ull||paused);
-    BOOL tracking=moving||held||(v->tracking&&elapsed<340000000ull);
+    BOOL tracking=moving||held||course||(v->tracking&&elapsed<340000000ull);
     if(tracking) {
-        for(int i=0;i<3;i++)eye[i]+=16.f*roundf((v->camera[i]-eye[i])/16.f);
+        if(recovered||course)eye=v->camera+motion;
+        else for(int i=0;i<3;i++)eye[i]+=16.f*roundf((v->camera[i]-eye[i])/16.f);
         float reach=fminf(4.f,fmaxf(.97f,38.f*(float)(elapsed*1.e-9)));
-        if(!moving&&simd_length(eye-v->camera)>reach)tracking=NO;
+        if(!moving&&!course&&simd_length(eye-v->camera)>reach){
+            // A sky-only step was already checked by continueFlight.
+            // For sparse terrain require this frame's actual sky,
+            // plus the same pose and projection as the live scene.
+            BOOL landing=p->gliding||(skyMatches&&
+                 vistaLanding(&v->flight,&p->cloud,v->camera,motion,v->lastFrame,now,v->generation,0));
+            if(!landing)tracking=NO;
+            else if(simd_length(motion)>=4.f)recovered=YES;
+        }
     }
     if(!tracking) {
         release=elapsed>=340000000ull?1:2;
@@ -742,10 +801,13 @@ static BOOL vistaCamera(VistaState *v,LightPass *p,Params s){
     if(!p->gliding&&v->automatic&&v->relocalized&&v->anchored&&!v->explore&&!v->anchorSerial&&
        !memcmp(&p->view,&p->cloud.rotation,sizeof(Matrix))&&
        !memcmp(&p->projection,&p->cloud.projection,sizeof(Matrix))){
-        int acquired=vistaWind(&v->flight,&p->cloud,eye,now,v->generation);
+        int acquired=vistaWind(&v->flight,&p->cloud,eye,now,v->generation,v->camera,v->lastFrame);
         if(getenv("BEDROCK_LIGHT_TIMING")&&v->sequence%240u==0u)
             fprintf(stderr,"[Glide] calibration %d %u %.5f\n",acquired,v->flight.measurements,v->flight.rate);
     }
+    if(tracking&&priorLock&&v->anchored&&!v->conflicts)
+        vistaCourseUpdate(&v->course,eye-v->camera,elapsed*1.e-9f);
+    else v->course=(VistaCourse){0};
     v->camera=eye;v->lastFrame=now;v->tracking=YES;
     Matrix view=simd_transpose(p->view);
     VistaView current={simd_make_float4(eye,s.frame.z),
@@ -763,7 +825,7 @@ static BOOL vistaCamera(VistaState *v,LightPass *p,Params s){
     // Keeping a map fix is independent of reusing illumination. A
     // switch to a different sky must not bring the previous glow
     // along, even if every visible receiver is still in the same place.
-    if(held||elapsed>=340000000ull||!v->sequence||simd_distance_squared(f->sun,star)>.001f||
+    if(held||((recovered||course)&&simd_length(motion)>=4.f)||elapsed>=340000000ull||!v->sequence||simd_distance_squared(f->sun,star)>.001f||
        simd_distance_squared(f->climate,climate)>.0001f)tracking=NO;
     f->previous=tracking?f->now:current;
     f->now=current;f->sun=star;f->climate=climate;
@@ -966,12 +1028,12 @@ static BOOL vistaLightTerrain(VistaState* v,LightPass* p,VistaFrame frame,id<MTL
     [compute endEncoding];
     return YES;
 }
-enum { VOverlapBytes=3*13*1056*4, VCornerBytes=3*6*64*16*4, VFitBytes=3*6*64*8*4 };
+enum { VOverlapBytes=3*13*1056*4, VCornerBytes=3*6*64*16*4, VFitBytes=3*6*64*8*4, VCoverBytes=3*13*4 };
 static id<MTLBuffer> vistaContinuity(VistaState* v,LightPass* p,id<MTLTexture> normal,id<MTLTexture> projected,
                                      id<MTLTexture>* reference){
     if(!p->fieldActive||!v->volumes||!v->drewSurface||!v->continuity||p->gliding)return nil;
     id<MTLDevice> dev=p->color.device;
-    NSUInteger total=VOverlapBytes+(reference?VCornerBytes+VFitBytes:0);
+    NSUInteger total=VOverlapBytes+(reference?VCornerBytes+VFitBytes+VCoverBytes:0);
     id<MTLBuffer> histogram=[dev newBufferWithLength:total options:MTLResourceStorageModeShared];
     id<MTLTexture> proof=image(dev,MTLPixelFormatRGBA16Float,normal.width,normal.height,
                                 MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
@@ -1021,6 +1083,10 @@ static id<MTLTexture> vistaPhotoCheck(VistaState* v,LightPass* p,id<MTLTexture> 
                                       length:VCornerBytes freeWhenDone:NO];
             NSData* fit=[NSData dataWithBytesNoCopy:(uint8_t*)data.contents+VOverlapBytes+VCornerBytes
                                       length:VFitBytes freeWhenDone:NO];
+            NSData* cover=[NSData dataWithBytesNoCopy:(uint8_t*)data.contents+VOverlapBytes+VCornerBytes+VFitBytes
+                                      length:VCoverBytes freeWhenDone:NO];
+            [cover writeToFile:[dir stringByAppendingPathComponent:@"cover.bin"]
+                         options:NSDataWritingWithoutOverwriting error:nil];
             [fit writeToFile:[dir stringByAppendingPathComponent:@"response.bin"]
                          options:NSDataWritingWithoutOverwriting error:nil];
             [corners writeToFile:[dir stringByAppendingPathComponent:@"corners.bin"]
@@ -1634,7 +1700,14 @@ static void vistaCollect(VistaState* v,LightPass* p,id<MTLTexture> normal,id<MTL
         // The original ordered mesh, close probes and light sidecar
         // have the same indexing as the submitted draws. Never change
         // the order seen by the game, archive, or observation worker.
-        output=[device newBufferWithLength:levels?levels+total/3:bytes options:MTLResourceStorageModeShared];
+        NSUInteger length=levels?levels+total/3:bytes;
+        if(observe&&!dir&&length<=(16u<<20)){
+            if(v->observationArena.length<length){
+                NSUInteger capacity=MIN((16u<<20),(length+(1u<<20)-1)&~(NSUInteger)((1u<<20)-1));
+                v->observationArena=[device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
+            }
+            output=v->observationArena;
+        }else output=[device newBufferWithLength:length options:MTLResourceStorageModeShared];
     }else output=v->privateGeometry;
     if(!output)return;
     uint32_t* offsets=NULL;
@@ -1799,7 +1872,13 @@ static void vistaApply(VistaState* v,LightPass* p,id<MTLTexture> normal,
     if(v->table&&(v->anchored||v->automatic)){
         if(v->anchored)vistaUpload(v,p->command);
         @synchronized(v){
-            observe=!v->recording && (dir||v->lastFrame>=v->observeAt);
+            // Paused and hovering clients may submit the same geometry
+            // indefinitely. Do not repeatedly copy and scan an unchanged
+            // mesh. Keep periodic validation for in-place block edits.
+            BOOL due=v->lastFrame>=v->observeAt;
+            if(due&&v->unchangedDraws&&v->anchored&&v->relocalized&&!v->explore)
+                due=v->lastFrame-v->observeAt>=3200000000ull;
+            observe=!v->recording && (dir||due);
         }
     }
     // The survey shades a water ray once, including the actual

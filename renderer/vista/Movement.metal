@@ -11,6 +11,11 @@ inline uint movementSurface(uint2 q,constant Frame& f,constant float4& info,
     float live=info.x/(source.read(q)+info.y);
     bool near=face.w>=1.f&&face.w<3.f&&live>0.f&&live<500.f;
     uint tag=tags.read(q).r;
+    // The movement test tracks the frontmost visible cube. A surveyed
+    // blade in front of a live wall has no matching cube to reproject.
+    // The independent overlap counters still record the occlusion.
+    if(near&&face.w<2.f&&vistaCoverCard(tag)&&
+       (live-.015f)*farDepth.read(q)>clipNear)return 0u;
     if(!near&&(!tag||face.w>=3.f||farDepth.read(q)<=0.f))return 0u;
     float z=near?live:clipNear/farDepth.read(q);
     float3 n=near?exactNormal(face.xy):vistaSceneNormal(tag,ray);
@@ -173,6 +178,7 @@ kernel void vistaMovement(constant Frame& f [[buffer(0)]],constant float4& info 
                 // face. Keep interior samples with known identity.
                 if(info.w==0.f&&(id&8u)&&material&&!rim&&dist>=18.f&&dist<66.f){
                     float4 other=lit.read(pixel);
+                    other.r=abs(other.r); // Live crown blend flag.
                     if(other.w>.01f&&abs(other.w-dot(delta,f.now.ahead.xyz))<.05f+.001f*dist){
                         uint index=5u*(uint(dist)-18u)+vistaGroup(material);
                         device atomic_uint* row=stats+48u*528u+128u*32u*12u+16u*32u*4u+12u*index;

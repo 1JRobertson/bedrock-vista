@@ -34,7 +34,8 @@ kernel void vistaVegetation(constant Frame& f [[buffer(0)]],
     float3 pos=project(f.now,view);
     if(pos.z<=1.f||abs(pos.x)>pos.z+4.f||abs(pos.y)>pos.z+9.f)return;
     float width=2.f*f.now.ahead.w*pos.z*f.sample.w;
-    if((width>(reed?.54f:.31f)&&!(mesh&&reed))||dot(view,view)<55.f*55.f)return;
+    float inner=reed?55.f:vistaCoverStart;
+    if((width>(reed?.54f:.31f)&&!(mesh&&reed))||dot(view,view)<inner*inner)return;
     uint type=reed?(mesh?10u:9u):id==7u?1u:clamp(run>>24,2u,8u);
     device VistaPlacement& place=placements[plantIndex(cell)];
     uint where=atomic_load_explicit(&place.position,memory_order_relaxed);
@@ -88,6 +89,9 @@ vertex PlantVertex vistaStem(constant Frame& f [[buffer(0)]],
     bool reed=(plant.style&15u)>=9u;
     float amount=1.f-(reed?smoothstep(.37f,.54f,pixel):smoothstep(.202f,.305f,pixel));
     amount*=1.f-smoothstep(219.f,255.f,length(center.xz-f.now.eye.xz));
+    // Introduce replacement geometry at its foot. At the inner limit
+    // mesh grass is still present and receives normal near shading.
+    if(!reed)amount*=smoothstep(vistaCoverStart,46.f,length(center-f.now.eye.xyz));
     float u=(st.x-.5f)*.90f;
     float3 p=center+float3(u,st.y*height*amount,side==6u?u:-u);
     // Match the game's half-precision local vertices at section edges.
@@ -119,7 +123,9 @@ fragment uint vistaPetal(PlantVertex in [[stage_in]],device const Brush* palette
     uint slot=plantSlot(k,type,height,layer);
     Brush b=palette[slot];
     float2 uv=float2(in.uv.x,fract(in.uv.y));
-    uint m=surface(0u,k,in.side,0u);
+    // Reserve one non-water depth code for cards drawn over a verified
+    // supporting block. The ordinary relief and reeds never carry it.
+    uint m=surface(0u,k,in.side,reed?0u:1u);
     if(in.style&64u){
         device VistaPlacement& place=placements[in.site];
         uint index=(reed?0u:4u*layer)+2u*(in.side-6u)+in.winding;
@@ -149,7 +155,9 @@ fragment uint vistaPetal(PlantVertex in [[stage_in]],device const Brush* palette
     // Use the same projected footprint as the cutout pass. Clamping
     // each mip still keeps an edge-on card inside its own atlas tile.
     float4 tap=brushColor(b,uv,clamp(footprint,.001f,1.f),atlas);
-    if(!(in.style&128u)&&tap.a<.5f)discard_fragment();
+    // Grass is a cutout even if the learned triangle came from a
+    // distant opaque batch. Never fill a blade's transparent surround.
+    if((!reed||!(in.style&128u))&&tap.a<.5f)discard_fragment();
     float3 rgb=tap.rgb*fromTriplet(in.style>>8);
     return m|dye(triplet(rgb));
 }

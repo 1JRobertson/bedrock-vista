@@ -143,8 +143,9 @@ fragment NormalOut blNormals(Point p [[stage_in]],texture2d<float> atlas [[textu
 #endif
     if(dot(n,p.relative)>0)n=-n;
     uint surface=p.surface;
-    if(surface==3 && n.y>.975f && p.tint.w>.30f && p.tint.w<.94f &&
-       p.tint.b>p.tint.r+.07f && p.tint.b>p.tint.g*.84f)surface=4;
+    bool liquid=surface==3 && p.tint.w>.30f && p.tint.w<.94f &&
+                p.tint.b>p.tint.r+.07f && p.tint.b>p.tint.g*.84f;
+    if(liquid && n.y>.975f)surface=4;
     half4 value=half4(half2(octNormal(n)),half(p.light.x),half(float(surface)+.5f*p.light.y));
 #if BL_VISTA
     float3 pigment=sample.rgb*p.tint.rgb;
@@ -152,6 +153,9 @@ fragment NormalOut blNormals(Point p [[stage_in]],texture2d<float> atlas [[textu
     // for the same logarithmic depth tag as the 2x material pass.
     float z=1.f/p.position.w;
     float tag=(sample.a>.99f&&surface<3u&&z>.18f&&z<125.f)?1.f+round(log2(1.f+z)*32.f):0.f;
+    // Solid depth tags end at 224. Mark only front-facing sides and
+    // slopes of water, without changing the mirror or immersion inputs.
+    if(liquid&&surface==3u&&n.y>-.05f)tag=255.f;
     return NormalOut{value,half4(half3(saturate(pigment)),half(tag/255.f))};
 #else
     return value;
@@ -841,6 +845,9 @@ inline float3 stableTexel(uint2 q,float4 scene,float4 face,float depth,float2 si
     bool opaque=face.w<2.f&&dye.get_width()==uint(size.x)&&dye.get_height()==uint(size.y);
     float4 pigment=opaque?dye.read(q):float4(0);
     opaque=opaque&&pigment.a>0.f;
+    // A validated opaque atlas sample already integrates the projected
+    // footprint. Use it as detail, scaled by measured light from this
+    // same plane. Never borrow across a silhouette, a tint seam or UI.
     for(int i=0;i<2;i++){
         float amount=opaque?smoothstep(.11f,.42f,width[i]):smoothstep(.29f,1.04f,width[i]);
         if(amount<=0.f||abs(tilt[i])>.045f)continue;
@@ -854,6 +861,13 @@ inline float3 stableTexel(uint2 q,float4 scene,float4 face,float depth,float2 si
             float4 u=dye.read(q-delta),v=dye.read(q+delta);
             if(min(u.a,v.a)<=0.f)continue;
             float3 shift=fittedTexel(a.rgb,scene.rgb,b.rgb,u.rgb,pigment.rgb,v.rgb);
+            float3 avg=.25f*(a.rgb+b.rgb)+.5f*scene.rgb;
+            float3 tex=.25f*(u.rgb+v.rgb)+.5f*pigment.rgb;
+            float3 integrated=avg*pigment.rgb/max(tex,.045f)-scene.rgb;
+            float3 ratio=scene.rgb/max(pigment.rgb,.045f);
+            float3 agreement=1.f-smoothstep(.10f,.32f,abs(ratio-avg/max(tex,.045f)));
+            shift=mix(shift,clamp(integrated,-.09f,.09f),
+                      agreement*smoothstep(.34f,.97f,width[i])*.72f);
             correction+=amount*shift;
             strength+=amount;
             continue;
@@ -1252,6 +1266,13 @@ inline WorldLight finishWorld(float4 position,texture2d<float> raw,texture2d<flo
         // band only. The source buffer and world-space hit never move.
         if(center!=scene.w)exact=scene.w;
         behind.r=abs(behind.r);
+        behind.g=abs(behind.g);
+#if BL_SAMPLES == 1
+        if(weight>=1.f&&behind.w>1.f&&face.w<3.f&&support.get_width()<=1){
+            float pixelWidth=2.f*behind.w/(s.projection[1].y*float(raw.get_height()));
+            behind.rgb=vistaStepColor(q,behind,behind.w*length(ray),pixelWidth,distant,raw,g);
+        }
+#endif
 #if BL_SAMPLES == 2
         // A distant silhouette can have two different, fully fogged
         // game samples even when the center ray has perfect coverage.

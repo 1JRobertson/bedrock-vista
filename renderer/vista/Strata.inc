@@ -402,9 +402,10 @@ static void vistaPageRead(VistaVolumes* state,simd_int4 grid,int x,int z){
     id<MTLBuffer> packet=nil;
     unsigned count=0,failed=0;
     BOOL done=YES;
+    // Only perimeter cells can be new on ring r. Avoid revisiting
+    // the interior of every smaller square when crossing a chunk.
     // Walk in complete rings to prioritize the first visible distances.
-    for(int r=0;r<=30&&done;r++)for(int j=-r;j<=r&&done;j++)for(int i=-r;i<=r;i++){
-        if(abs(i)!=r&&abs(j)!=r)continue;
+    for(int r=0;r<=30&&done;r++)for(int j=-r;j<=r&&done;j++)for(int i=-r;i<=r;i+=(abs(j)==r?1:2*r)){
         if(i*i+j*j>30*30)continue;
         int px=x+i,pz=z+j;
         int a=px-grid.x,b=pz-grid.y;

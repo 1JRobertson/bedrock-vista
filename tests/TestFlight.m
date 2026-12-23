@@ -26,7 +26,7 @@ static void trial(double rate,int direction){
     for(;n<480;n++){
         double t=n*.008;
         c=sample(start,t,rate);
-        VERIFY(vistaWind(&flight,&c,start,epoch+n*8000000ull,2));
+        VERIFY(vistaWind(&flight,&c,start,epoch+n*8000000ull,2,start,flight.stamp));
     }
     VERIFY(flight.measurements>=3&&fabs(flight.rate-rate)<.0002);
     double worst=0;
@@ -63,7 +63,7 @@ static void hover(void){
     int step=0;
     for(;step<400;step++){
         VistaCloud c=sample(start,step*.01,-.4);
-        VERIFY(vistaWind(&lock,&c,start,epoch+step*10000000ull,3));
+        VERIFY(vistaWind(&lock,&c,start,epoch+step*10000000ull,3,start,lock.stamp));
     }
     lock.rate-=.004; // A deliberately biased calibration.
     double worst=0.;
@@ -83,6 +83,86 @@ static void hover(void){
     VERIFY(accepted>2850&&accepted<=3000);
     printf("200 s hover, worst error %.7f, stopped after %.2f s of continuous travel\n",worst,accepted*.01);
 }
+static void landing(void){
+    VistaFlight lock={0};
+    Point eye={520.5f,142.f,51.6f};
+    uint64_t t=1000000000;
+    for(int i=0;i<=150;i++,t+=10000000){
+        VistaCloud c=sample(eye,i*.01,-.4);
+        VERIFY(vistaWind(&lock,&c,eye,t,8,eye,lock.stamp));
+    }
+    Point high=eye+(Point){-1.25f,-.13f,0};
+    VistaCloud c=sample(high,1.51,-.4);
+    VERIFY(vistaGlide(&lock,&c,eye,t,8,&eye));
+    VERIFY(simd_distance(eye,high)<.002f);
+    const float advance[]={1.155f,7.372f,6.074f,1.081f,1.298f,1.240f,.998f};
+    const int micros[]={28740,266730,217050,16600,33320,17670,17360};
+    for(int i=0;i<7;i++){
+        Point step={-advance[i],-.10f*advance[i],0};
+        uint64_t next=t+1000ull*micros[i];
+        c=sample(eye+step,(next-1000000000)*1.e-9,-.4);
+        VERIFY(vistaLanding(&lock,&c,eye,step,t,next,8,0));
+        VERIFY(!vistaLanding(&lock,&c,eye,step,t,next,9,0));
+        VERIFY(!vistaLanding(&lock,&c,eye,step,t-1,next,8,0));
+        VERIFY(!vistaLanding(&lock,&c,eye,-step,t,next,8,0));
+        VistaCloud fault=c;fault.seen=1;
+        VERIFY(!vistaLanding(&lock,&fault,eye,step,t,next,8,0));
+        fault=c;fault.offset.z+=1.f;
+        VERIFY(!vistaLanding(&lock,&fault,eye,step,t,next,8,0));
+        eye+=step;t=next;
+        VERIFY(vistaWind(&lock,&c,eye,t,8,eye-step,t-1000ull*micros[i]));
+    }
+    VistaCourse course={0};
+    Point recovered={0},wrapped={6.04f,-1.06f,0},actual={-9.96f,-1.06f,0};
+    VERIFY(!vistaCourseStep(course,wrapped,.45f,&recovered));
+    for(int i=0;i<60;i++)vistaCourseUpdate(&course,actual/27.f,.45f/27.f);
+    VERIFY(vistaCourseStep(course,wrapped,.45f,&recovered));
+    VERIFY(simd_distance(actual,recovered)<.001f);
+    c=sample(eye+actual,(t-1000000000)*1.e-9+.45,-.4);
+    VERIFY(vistaLanding(&lock,&c,eye,recovered,t,t+450000000,8,1));
+    VERIFY(!vistaLanding(&lock,&c,eye,wrapped,t,t+450000000,8,0));
+    VERIFY(!vistaCourseStep(course,-wrapped,.45f,&recovered));
+    VERIFY(!vistaCourseStep(course,wrapped,.85f,&recovered));
+    c.offset.y+=16.f;
+    VERIFY(!vistaLanding(&lock,&c,eye,actual,t,t+450000000,8,1));
+    puts("Sparse 450 ms glide recovered the correct section and rejected inconsistent positions.");
+    puts("Seven Elytra shoreline steps accepted. Stale, reversed and mismatched controls rejected.");
+}
+static void intermittentTerrain(void){
+    VistaFlight lock={0};
+    Point start={520.5f,246.f,51.5f},last=start;
+    const Point velocity={-24.f,-2.4f,0};
+    uint64_t now=10000000000ull;
+    for(int i=-180;i<=0;i++,now+=16666667ull){
+        VistaCloud c=sample(start,i/60.,-.6);
+        VERIFY(vistaWind(&lock,&c,start,now,4,start,lock.stamp));
+    }
+    for(int i=1;i<=1380;i++,now+=16666667ull){
+        Point actual=start+velocity*(i/60.f);
+        VistaCloud c=sample(actual,i/60.,-.6);
+        // Four returning terrain frames followed by half a second
+        // without draws, then two more short gaps during the descent.
+        if(i==1201){
+            for(int fault=0;fault<4;fault++){
+                VistaFlight copy=lock;
+                Point prior=last;
+                if(fault==0)prior.z+=1.f;
+                VERIFY(vistaWind(&copy,&c,actual,now+(fault==1?250000000ull:0),
+                                 fault==2?5:4,prior,lock.stamp-(fault==3)));
+                VERIFY(copy.measurements==0);
+            }
+        }
+        if(i<=1200||(i>=1205&&i<1236)||(i>=1259&&i<1282)||(i>=1300&&i<1312)){
+            VERIFY(vistaGlide(&lock,&c,last,now,4,&last));
+            VERIFY(simd_distance(last,actual)<.003f);
+        }else{
+            VERIFY(vistaWind(&lock,&c,actual,now,4,last,lock.stamp));
+            VERIFY(lock.measurements>=2&&fabs(lock.rate+.6)<.001);
+            last=actual;
+        }
+    }
+    puts("Intermittent terrain kept all 1380 descent poses. Stale and conflicting handoffs rejected.");
+}
 int main(void){
-    trial(-.6,1);trial(-1.17,0);trial(.38,-1);trial(0,0);hover();return 0;
+    trial(-.6,1);trial(-1.17,0);trial(.38,-1);trial(0,0);hover();landing();intermittentTerrain();return 0;
 }

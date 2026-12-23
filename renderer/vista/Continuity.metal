@@ -148,7 +148,16 @@ kernel void vistaContinuity(constant Frame& f [[buffer(0)]],constant float4& inf
     }
     float z=clipNear/max(terrain.read(q),1.e-9f);
     if(!m||!farOnly.read(q).w){vistaCount(bin,2);return;}
-    if(abs(z-seen)>.035f+.00025f*dist){vistaCount(bin,z<seen?3u:4u);return;}
+    if(abs(z-seen)>.035f+.00025f*dist){
+        // Retain the original all-face mismatch. Also count cases where
+        // a known crossed plant is the nearer occluder, so we can audit
+        // the uncovered solids separately without guessing from color.
+        if(info.w!=0.f&&cube&&z<seen&&vistaCoverCard(m)){
+            device atomic_uint* cover=rows+3u*13u*1056u+3u*6u*64u*(16u+8u);
+            vistaCount(cover,band*13u+group);
+        }
+        vistaCount(bin,z<seen?3u:4u);return;
+    }
     if(dot(normal,vistaSceneNormal(m,ray))<.999f){vistaCount(bin,5);return;}
     vistaCount(bin,6);
     float3 a=float3((m>>11)&31,(m>>5)&63,m&31)/float3(31,63,31);

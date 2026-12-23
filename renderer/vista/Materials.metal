@@ -261,6 +261,12 @@ inline float3 vistaTint(uint id,uint climate,bool top){
     if(id==18u)return float3(128,167,85)/255.f;
     if(id==19u)return float3(96,153,96)/255.f;
     if(id==30u)return float3(156,164,65)/255.f;
+    // Broadleaf samples in jungle biomes share the same warmer green.
+    // Apply the biome before falling back to the species default, as
+    // the same oak atlas entry can appear in a temperate forest too.
+    if((id==5u||id==29u)&&(climate==21u||climate==22u||climate==23u||
+                            climate==149u||climate==151u||climate==168u||climate==169u))
+        return float3(65,180,24)/255.f;
     if(id==29u)return float3(67,182,37)/255.f;
     if(id==5u||id==20u){
         if(climate==5u||climate==25u)return float3(101,167,85)/255.f;
