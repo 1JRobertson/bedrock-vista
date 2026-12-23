@@ -229,7 +229,7 @@ static Params settings(LightPass *p,LightResources *r) {
     if(getenv("BL_SUN") && sscanf(getenv("BL_SUN"),"%f,%f,%f",&xx,&yy,&zz)==3)
         sun=simd_normalize((V3){xx,yy,zz});
 #endif
-    if(p->mode==BLEvening)sun=simd_normalize((V3){.82f,.41f,-.58f});
+    if(p->mode==BLEvening)sun=simd_normalize((V3){.82f,.245f,-.58f});
     if(p->mode==BLSide)sun=simd_normalize((V3){-.48f,.82f,-.31f});
     if(p->mode==BLEclipse)sun=simd_normalize((V3){.9565255f,.25881905f,.13443089f});
     if(p->mode==BLStorm)sun=simd_normalize((V3){.47f,.32f,-.84f});

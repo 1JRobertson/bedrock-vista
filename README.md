@@ -6,7 +6,7 @@
 
 The preview builds a launcher on your Mac. Vista requires **Bedrock 26.60 and DXMT 0.80**. The named ZIP includes both the launcher and the renderer. GitHub’s automatic source archives contain the renderer alone.
 
-[Build and contribute](CONTRIBUTING.md) · [Vista 179 results](BENCHMARKS.md#vista-179-waterfalls-and-block-edges) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
+[Build and contribute](CONTRIBUTING.md) · [Vista 180 flight results](BENCHMARKS.md#vista-180-jungle-flight) · [Contact](#contact) · [Join the discussion](https://github.com/1JRobertson/bedrock-vista/discussions) · [M4 Pro benchmarks](BENCHMARKS.md)
 
 On a multiplayer server set to **10 chunks**, we flew 8,032 blocks away from an illuminated observatory. When we looked back, we could still see its lights. Vista had started with an empty map and learned the landscape entirely from what Minecraft drew along the way.
 
@@ -58,9 +58,9 @@ Horizon is a standalone macOS viewer built on the same rendering technology. Pic
 
 On an **M4 Pro**, Horizon averaged **167.55 FPS offscreen at native 1440p** during a flight with full 512-chunk coverage. With individual block tops enabled throughout, it averaged **138.48 FPS**. [See the test setup, frame times and separate live-game measurements.](BENCHMARKS.md)
 
-## Build the Vista 179 renderer
+## Build the Vista 180 renderer
 
-Vista 179 keeps distant waterfalls visible as nearby terrain loads and softens shimmer along block edges. It also includes the Elytra tracking and grass fixes from the earlier flight tests. [See the flight results and remaining limitations.](BENCHMARKS.md#vista-179-waterfalls-and-block-edges)
+The renderer on `main` is ahead of the **Vista 179 playtest ZIP**. Vista 180 steadies foliage lighting as nearby chunks load and reduces bright outlines around trees. It also changes how sunlight moves across shallow riverbeds, softens the evening sun and adds detail to the aurora and its reflection. [See the repeat flight and remaining limitations.](BENCHMARKS.md#vista-180-jungle-flight)
 
 The [renderer source](renderer/) is available for personal builds, modifications and contributions. On an Apple Silicon Mac with macOS 15 or newer, Python 3.9+ and the Apple command line tools, run the following from the repository root.
 

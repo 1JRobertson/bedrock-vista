@@ -2,6 +2,16 @@
 
 [Back to Bedrock Vista](README.md) · Apple M4 Pro Mac mini · 24 GB unified memory
 
+## Vista 180 jungle flight
+
+*December 23, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 512-chunk survey setting · Golden Hour · hardware rays off*
+
+On a flight toward a jungle hillside in Vista 178, three groups of bamboo turned bright yellow as Bedrock changed how it drew the plants. Vista 180 uses the same lighting for a stem across those changes. All three groups stayed green when we repeated the flight. The display held 60 Hz across 718 measured frames on the repeat. The recorder saved 542 frames, so we checked display timing separately from video timing.
+
+We compared 186 frames from each approach at 848 × 476. After compensating for camera motion, we counted pixels where the brightness difference exceeded 20/255 throughout a 3 × 3 neighborhood. The largest count fell from 3,003 to 218. The median stayed at one and the 95th percentile rose from 44 to 54. The biggest flashes disappeared on this route. Small changes in flowers and leaf transparency remain visible in some views.
+
+The [Motion test](tests/TestMotion.mm) compares stems and leaves across two draw types and 64 sun angles. It also checks that a distant bright slope cannot bleed into a foreground silhouette. The [Brush test](tests/TestBrush.mm) checks fogged edges and the light reaching a shallow bed. Some bright tree edges remain in recorded views.
+
 ## Vista 179 waterfalls and block edges
 
 *December 22, 2026 · Bedrock 26.60 · 1683 × 944 · 6 native chunks · 1× sampling · 512-chunk survey setting · Golden Hour · hardware rays off*

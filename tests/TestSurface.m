@@ -119,9 +119,11 @@ static NSString* ledgeSource(void){
             "float4 front=float4(.25f,.42f,.18f,i==1u?2.8f:3.2f);"
             "float4 rear=float4(.34f,.23f,.12f,8.f);"
             "float4 top=0.f,wall=0.f;"
-            "bool a=ledgeFace(p,front,float2(18,4),raw,g,z,s,top);"
-            "bool b=ledgeFace(p+.5f,rear,float2(18,4),raw,g,z,s,wall);"
-            "out[i]=uint(a&&top.y==1.f)+2u*uint(b&&wall.y==0.f);}";
+            "uint2 first=0u,second=0u;"
+            "bool a=ledgeFace(p,front,float2(18,4),raw,g,z,s,top,first);"
+            "bool b=ledgeFace(p+.5f,rear,float2(18,4),raw,g,z,s,wall,second);"
+            "out[i]=uint(a&&top.y==1.f&&all(first==uint2(3*i+1,2)))+"
+                   "2u*uint(b&&wall.y==0.f&&all(second==uint2(3*i+1,3)));}";
 }
 static void testLedges(id<MTLDevice> gpu,id<MTLLibrary> lib){
     enum { X=18,Y=4 };

@@ -1,5 +1,43 @@
 #include <metal_stdlib>
 using namespace metal;
+// A chunk can change its draw type from opaque to cutout while the
+// same leaf is still on screen. Identify vertical, biome-tinted leaf
+// faces and inset green stems before the render batch can affect their
+// light. Codes above the last logarithmic depth (224) belong to the
+// private material target. They never replace a game alpha or depth.
+constant uint vistaStemTag=232u, vistaLeafTag=233u;
+inline uint vistaPlantTag(float3 normal,float3 local,float3 tint,float3 paint,uint surface){
+    if(surface<1u||surface>2u)return 0u;
+    float3 axis=abs(normal);
+    if(max(axis.x,axis.z)<.9999f)return 0u;
+    float plane=axis.x>axis.z?local.x:local.z;
+    float inset=abs(plane-round(plane));
+    if(inset<.012f){
+        // A grass block's side carries an untinted dirt texture.
+        return tint.g>max(tint.r,tint.b)*1.19f&&tint.g>.12f?vistaLeafTag:0u;
+    }
+    if(inset>.025f&&paint.g>paint.r*.97f&&paint.g>paint.b*1.35f&&paint.g>.07f)
+        return vistaStemTag;
+    return 0u;
+}
+inline uint vistaPlantKind(float tag,float3 n){
+    if(abs(n.x)>.65f&&abs(n.z)>.65f&&abs(n.y)<.02f)return 7u;
+    uint code=uint(round(tag*255.f));
+    if(code==vistaStemTag)return 7u;
+    if(code==vistaLeafTag)return 5u;
+    return 0u;
+}
+// The orientation of one triangle on a grass or bamboo card says
+// little about how the whole plant collects light. Integrate the two
+// sides with the same response in both lighting passes.
+inline float vistaPlantSun(uint kind,float3 n,float3 sun){
+    return kind==5u?.22f+.62f*abs(dot(n,sun)):.14f+.25f*max(0.f,sun.y);
+}
+inline float3 vistaShadowNormal(uint kind,float3 n,float3 sun){
+    // At the intersection of two thin cards either diagonal can win
+    // the depth test. Offset towards the light in both cases.
+    return kind==7u||kind==8u?sun:n;
+}
 // Interpolate only within this face's atlas tile. Use the projected
 // pixel width to soften texel boundaries while retaining block corners.
 inline float4 blockLevel(texture2d<float> atlas,float2 pixel,float2 size,
@@ -186,12 +224,12 @@ inline float vistaWeight(float4 behind,float seen,float surface,float exactDepth
         if(seen*rayLength<44.f||seen+.14f+.012f*seen<min(exactDepth,z))return 0.f;
     }
     float dist=(sky&&!water?z:water?exactDepth:seen)*rayLength;
-    // A live leaf can change render batches around 40 blocks. Finish
+    // A leaf or stem can change render batches around 40 blocks. Finish
     // its lighting blend before that happens. Require a confirmed
     // live depth so a cutout can never promote a background sample.
-    bool crown=!lake&&behind.r<0.f&&confidence.get_width()<=1&&accepted&&
+    bool plant=!lake&&behind.r<0.f&&confidence.get_width()<=1&&accepted&&
                abs(z-seen)<.014f+.003f*seen;
-    float weight=smoothstep(lake?24.f:23.f,lake?49.f:crown?40.f:55.f,dist);
+    float weight=smoothstep(lake?24.f:23.f,lake?49.f:plant?40.f:55.f,dist);
     if(!sky&&!water&&z>seen+max(3.f,.08f*seen)&&surface<1.99f)return 0.f;
     // Sparse support smooths the artificial limit of a remembered
     // landscape. Directly matched game geometry has independent depth,
@@ -254,7 +292,7 @@ inline bool vistaEdge(float4 scene,float exact,uint2 pixel,float3 ray,
     // nearest game sample to agree on both the plane and its unlit color
     // before borrowing a foreground value outside the old blue fog band.
     bool fog=seen>=54.f&&scene.b>=.47f&&scene.g-scene.r>=.022f&&scene.b-scene.g>=.023f;
-    if(!fog&&g.read(pixel).w>=3.f)return false;
+    if(g.read(pixel).w>=3.f)return false;
     float tolerance=clamp(.28f+seen*1.45f*length(ray)/float(raw.get_height())*4.f,.53f,1.65f);
     float3 sum=0.f;
     float total=0.f;
@@ -264,6 +302,14 @@ inline bool vistaEdge(float4 scene,float exact,uint2 pixel,float3 ray,
     float3 at=ray+sx[tap]*right+sy[tap]*up;
     float3 corrected=0.f;
     float support=0.f;
+    // A partly fogged nearest leaf can still have more green than
+    // blue. Only accept this wider color range with independent depth
+    // evidence from two neighbors on the same plane.
+    float3 closestRGB=float3(sample.rgb)/255.f;
+    bool haze=seen>=54.f&&closestRGB.b>.47f&&closestRGB.b>closestRGB.r+.045f&&
+              closestRGB.g>closestRGB.r+.025f&&closestRGB.b>closestRGB.g-.065f;
+    float3 fallback=0.f,direction=0.f;
+    uint witnesses=0u;
     for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
         if(!dx&&!dy)continue;
         int2 cell=int2(pixel)+int2(dx,dy);
@@ -294,6 +340,11 @@ inline bool vistaEdge(float4 scene,float exact,uint2 pixel,float3 ray,
                 if(difference<(fog?.17f:.095f)&&(fog||error<.006f+.00091f*seen)){
                     float w=(dx&&dy?.69f:1.f)/(1.f+92.f*difference*difference+168.f*error*error);
                     corrected+=abs(color.rgb)*w;support+=w;
+                }else if(haze&&difference<.27f&&error<.003f+.0012f*seen&&
+                         (!witnesses||all(abs(n-direction)<.008f))){
+                    fallback+=abs(color.rgb);
+                    direction=n;
+                    witnesses++;
                 }
             }
         }
@@ -308,8 +359,12 @@ inline bool vistaEdge(float4 scene,float exact,uint2 pixel,float3 ray,
         replacement=corrected/support;
         return true;
     }
-    if(total<=0.f)return false;
-    replacement=sum/total;
+    if(total>0.f){
+        replacement=sum/total;
+        return true;
+    }
+    if(witnesses<2u)return false;
+    replacement=fallback/float(witnesses);
     return true;
 }
 // Check the actual tap positions on neighboring planes. Center-only
@@ -387,9 +442,16 @@ inline float3 vistaStepColor(uint2 q,float4 center,float range,float pixelWidth,
         for(uint j=0;j<2u;j++){
             float4 hit=j?b:a;
             if(hit.w<=1.f||hit.g<0.f)continue;
+            // A canopy against a bright hillside is an occlusion edge,
+            // not a step in one staircase. At that edge a tent mixes a
+            // bright outline into the tree. Keep a two-block change at
+            // full strength and roll off to zero across unrelated layers.
+            float gap=abs(hit.w-center.w);
+            float nearby=1.f-smoothstep(2.25f,4.5f,gap);
+            if(nearby<=0.f)continue;
             float3 diff=abs(hit.rgb)-center.rgb;
             float contrast=dot(abs(diff),float3(.26f,.64f,.10f));
-            float w=bend*smoothstep(.038f,.135f,contrast);
+            float w=nearby*bend*smoothstep(.038f,.135f,contrast);
             if(w==0.f)continue;
             uint2 at=j?r:p;
             float surface=geometry.read(at).w,front=raw.read(at).w;

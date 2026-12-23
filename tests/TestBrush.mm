@@ -51,26 +51,63 @@ kernel void checkTerrain(device const Brush* vote [[buffer(0)]],device const Bru
     float3 same=oriented*oriented*(.78f+.22f*oriented);
     out[i]=float4(abs(same-farColor),nearColor.g);
 }
+kernel void checkBed(texture3d<half> flux [[texture(0)]],device float *out [[buffer(0)]],
+                     uint i [[thread_position_in_grid]]){
+    float3 p=float3(i==1?12.f:i==2?-12.f:4.f,63.f,4.f),n=float3(0,1,0);
+    float3 eye=p+float3(0,i==3?19.f:2.f,0);
+    BasinHit hit={i==4?10.f:2.f,i==5?0u:4u};
+    float3 d=i==9?normalize(float3(1.f,-1.f,0.f)):-n;
+    out[i]=vistaBedLight(flux,p,d,n,eye,i==6?-n:n,hit,i==7?0.f:i==8?.5f:1.f);
+}
 kernel void checkRim(texture2d<float> raw [[texture(0)]],texture2d<float> face [[texture(1)]],
                      texture2d<float> terrain [[texture(2)]],texture2d<uint> nearest [[texture(3)]],
                      device float4* result [[buffer(0)]],uint i [[thread_position_in_grid]]){
     uint2 q=uint2(i*3+1,1);
     float3 color=0.f;
-    if(i>=12){
+    if(i>=12&&i<19){
         result[i]=vistaBackground(q,int2(1,1),80.f,float3(.8f,.77f,.6f),raw,face,terrain);
         return;
     }
     bool ok;
-    if(i<7)ok=vistaEdge(raw.read(q),180.f,q,float3(0,0,1),raw,face,terrain,nearest,
+    if(i<7||i>=19)ok=vistaEdge(raw.read(q),180.f,q,float3(0,0,1),raw,face,terrain,nearest,
                         float3(1,0,0),float3(0,1,0),0.f,0.f,color);
     else ok=vistaPair(q,raw.read(q),nearest.read(q),120.f,float3(0,0,1),
                       raw,face,terrain,nearest,float3(1,0,0),float3(0,1,0),0.f,0.f,color);
     result[i]=float4(color,float(ok));
 })metal";
+static void checkBedLight(id<MTLDevice> dev,id<MTLLibrary> lib){
+    // Two equal areas losing and gaining half their original energy.
+    // Advancing the bed by a whole wave period must reproduce the sample.
+    auto desc=[MTLTextureDescriptor new];
+    desc.textureType=MTLTextureType3D;desc.pixelFormat=MTLPixelFormatR16Float;
+    desc.width=desc.height=2;desc.depth=1;
+    desc.storageMode=MTLStorageModeShared;desc.usage=MTLTextureUsageShaderRead;
+    auto flux=[dev newTextureWithDescriptor:desc];
+    __fp16 values[]={1.5f,.5f,1.5f,.5f};
+    [flux replaceRegion:MTLRegionMake3D(0,0,0,2,2,1) mipmapLevel:0 slice:0
+               withBytes:values bytesPerRow:4 bytesPerImage:8];
+    auto result=[dev newBufferWithLength:10*sizeof(float) options:MTLResourceStorageModeShared];
+    auto pipeline=[dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"checkBed"] error:nil];
+    VERIFY(flux&&result&&pipeline);
+    auto queue=[dev newCommandQueue];auto cmd=queue.commandBuffer;auto enc=cmd.computeCommandEncoder;
+    [enc setComputePipelineState:pipeline];[enc setTexture:flux atIndex:0];
+    [enc setBuffer:result offset:0 atIndex:0];
+    [enc dispatchThreads:MTLSizeMake(10,1,1) threadsPerThreadgroup:MTLSizeMake(10,1,1)];
+    [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+    VERIFY(cmd.status==MTLCommandBufferStatusCompleted);
+    auto light=static_cast<const float*>(result.contents);
+    VERIFY(light[0]==.5f&&light[1]==-.5f&&light[2]==light[0]);
+    for(int i=3;i<=7;i++)VERIFY(light[i]==0.f);
+    VERIFY(light[8]==.25f);
+    float sine=.75f/sqrtf(2.f);
+    float shifted=.5f-2.f*sine/sqrtf(1.f-sine*sine)/8.f;
+    VERIFY(fabsf(light[9]-shifted)<.003f);
+    puts("Shallow water redistributed light at refracted coordinates. Deep, missing, distant, night and traced receivers stayed neutral.");
+}
 static void checkEdges(id<MTLDevice> dev,id<MTLLibrary> lib){
     // Matching warm edge, closer occluder, different nearest color,
     // empty sky, glass, blue fog and a mixed edge in the transition.
-    constexpr int N=19,W=3*N;
+    constexpr int N=26,W=3*N;
     std::array<Result,3*W> raw{},normals{},field{};
     std::array<Texel,3*W> nearest{};
     for(int i=0;i<N;i++){
@@ -85,7 +122,7 @@ static void checkEdges(id<MTLDevice> dev,id<MTLLibrary> lib){
         field[j+1]=Result{.15f,.32f,.06f,z};
         nearest[j]=nearest[j+1]=Texel{91,102,49,0};
         if(i==2)nearest[j].x=211;
-        if(i>=12){
+        if(i>=12&&i<19){
             int k=j+W+1;
             raw[k]=Result{.8f,.77f,.6f,4096.f};
             normals[j]=Result{0.f,0.f,0.f,1.5f};
@@ -95,6 +132,20 @@ static void checkEdges(id<MTLDevice> dev,id<MTLLibrary> lib){
             if(i==16)field[k].w=-103.f;
             if(i==17)raw[k].x=.5f;
             if(i==18)field[k].w=79.f;
+        }else if(i>=19){
+            // A misted green leaf falls just outside the blue-fog gate.
+            // Require two matching planes and retain actual glass edges.
+            raw[j]=raw[j-1]=raw[j+1]=Result{.43f,.67f,.62f,z};
+            nearest[j]=Texel{110,171,159,0};
+            nearest[j-1]=nearest[j+1]=Texel{75,136,124,0};
+            normals[j-1]=normals[j+1]=Result{0.f,0.f,0.f,1.5f};
+            field[j-1]=field[j+1];
+            if(i==20)normals[j-1].w=0.f;
+            if(i==21)normals[j-1].x=.34f;
+            if(i==22)raw[j-1].w=field[j-1].w=z-1.f;
+            if(i==23)nearest[j-1].x=232;
+            if(i==24)normals[j].w=4.f;
+            if(i==25)nearest[j]=Texel{120,135,119,0};
         }else if(i>=7){
             // Warm dusk. Only the row above has a matching front tap.
             normals[j].w=1.5f;field[j]=Result{.35f,.12f,.08f,120.f};
@@ -125,11 +176,11 @@ static void checkEdges(id<MTLDevice> dev,id<MTLLibrary> lib){
     VERIFY(cmd.status==MTLCommandBufferStatusCompleted);
     auto samples=static_cast<const Result*>(results.contents);
     for(int i=0;i<N;i++){
-        if(i>=12){
+        if(i>=12&&i<19){
             VERIFY(samples[i].w==(i==12?-1.f:i==13?238.f:0.f));
             continue;
         }
-        bool hit=i==0||i==5||i==6||i==7;
+        bool hit=i==0||i==5||i==6||i==7||i==19;
         VERIFY(samples[i].w==float(hit));
         if(hit)VERIFY(fabsf(samples[i].y-(i==7?.22f:.32f))<.001f);
     }
@@ -270,7 +321,7 @@ int main(){
         NSError* error=nil;
         auto lib=[dev newLibraryWithSource:source options:opt error:&error];
         if(!lib)fprintf(stderr,"%.720s\n",error.localizedDescription.UTF8String);
-        VERIFY(lib);checkProfiles(dev,lib);checkEdges(dev,lib);test(dev,lib,false);test(dev,lib,true);
+        VERIFY(lib);checkProfiles(dev,lib);checkBedLight(dev,lib);checkEdges(dev,lib);test(dev,lib,false);test(dev,lib,true);
     }
     return 0;
 }

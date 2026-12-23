@@ -112,7 +112,7 @@ static_assert(sizeof(VistaFrame)==256 && sizeof(VistaDraw)==20,"GPU data format"
     id<MTLTexture> dye;
     id<MTLDepthStencilState> reverse;
     id<MTLBuffer> table,source,order,draws,quads;
-    id<MTLTexture> zero,code,depth,farColor,irradiance[2];
+    id<MTLTexture> zero,neutralFlux,code,depth,farColor,irradiance[2];
     id<MTLTexture> horizon,bounce,receiver[2];
     id<MTLComputePipelineState> auditAge;
     unsigned historySequence,historyGeneration,historyLength;
@@ -375,6 +375,14 @@ static VistaState* vistaInit(id<MTLDevice> dev,NSUInteger w,NSUInteger h){
     if(!v->zero)return nil;
     uint64_t zero=0;
     [v->zero replaceRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0 withBytes:&zero bytesPerRow:8];
+    // A replay without live wave data must bind a valid volume with
+    // unit irradiance (zero redistribution), never an unbound texture.
+    d.textureType=MTLTextureType3D;d.pixelFormat=MTLPixelFormatR16Float;
+    v->neutralFlux=[dev newTextureWithDescriptor:d];
+    if(!v->neutralFlux)return nil;
+    __fp16 one=1.f;
+    [v->neutralFlux replaceRegion:MTLRegionMake3D(0,0,0,1,1,1) mipmapLevel:0 slice:0
+                      withBytes:&one bytesPerRow:2 bytesPerImage:2];
     v->subsurface=v->horizon=v->bounce=v->zero;
     v->lightScale=(V4){1.f,1.35f,1.53f,1.14f};
     v->airScale=(V4){.000305f,.34f,0.f,1.f};
@@ -1013,6 +1021,7 @@ static BOOL vistaLightTerrain(VistaState* v,LightPass* p,VistaFrame frame,id<MTL
     [compute setTexture:p->waveSlope?:v->zero atIndex:7];
     [compute setTexture:p->waveMirror?:v->zero atIndex:8];
     [compute setTexture:v->subsurface?:v->zero atIndex:9];
+    [compute setTexture:p->waveFlux?:v->neutralFlux atIndex:10];
     [compute setBuffer:p->medium?:v->table offset:0 atIndex:12];
     [compute setBytes:&zInfo length:sizeof(zInfo) atIndex:3];
     [compute setBytes:&v->lightScale length:16 atIndex:4];

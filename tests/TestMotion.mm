@@ -54,6 +54,31 @@ kernel void fittedSweep(texture2d<float> raw [[texture(0)]],texture2d<float> g [
 }
 #endif
 #if !PREVIOUS
+// Paired opaque and cutout submissions. Duplicate lighting probes
+// on a vertical trunk, a stem, a pair of crossed quads and a leaf.
+kernel void foliageTrial(device float4* result [[buffer(0)]], uint i [[thread_position_in_grid]]){
+    uint batch=1u+(i&1u),kind=i>>1;
+    float3 n=float3(0,0,1),p=float3(.5f,.2f,8.f);
+    float3 tint=1.f,color=float3(.26f,.49f,.13f);
+    if(kind==0u)p.z=8.375f;
+    if(kind==1u)tint=float3(.2f,.58f,.19f);
+    if(kind==2u)n=normalize(float3(-1,0,1));
+    if(kind==3u)n=normalize(float3(1,0,1));
+    if(kind==4u)color=float3(.32f,.18f,.1f);
+    if(kind==5u){p.z=8.25f;color=float3(.26f,.32f,.37f);}
+    if(kind==6u){n=float3(0,1,0);tint=color;}
+    if(kind==7u){batch=3u;tint=color;}
+    uint tag=vistaPlantTag(n,p,tint,color,batch);
+    float encoded=float(half(float(tag)/255.f));
+    uint k=vistaPlantKind(encoded,n);
+    result[i]=float4(float(k),float(tag),float(vistaPlantKind(224.f/255.f,float3(1,0,0))),
+                     float(vistaPlantKind(1.f,float3(1,0,0))));
+    for(int j=0;j<64;j++){
+        float t=.09817477f*float(j);
+        float3 sun=normalize(float3(sin(t),.25f+.65f*abs(sin(t*2.f)),cos(t)));
+        result[16u+uint(j)*16u+i]=float4(vistaShadowNormal(k,n,sun),vistaPlantSun(k,n,sun));
+    }
+}
 // Each three-pixel tile has a single bright neighbor. Probe both edge
 // orientations and cases where the adjacent color must stay separate.
 kernel void stepTrial(texture2d<float> terrain [[texture(0)]], texture2d<float> raw [[texture(1)]],
@@ -82,7 +107,7 @@ static id<MTLTexture> grid(id<MTLDevice> gpu,int w,int h,const RGBA* input){
     return t;
 }
 static void steps(id<MTLDevice> gpu,id<MTLCommandQueue> queue,id<MTLLibrary> lib){
-    constexpr int count=8,W=3*count,H=3;
+    constexpr int count=13,W=3*count,H=3;
     RGBA terrain[H*W],raw[H*W]={},geometry[H*W]={};
     for(int i=0;i<H*W;i++){
         terrain[i]=RGBA{.25f,.25f,.25f,90.f};
@@ -98,6 +123,11 @@ static void steps(id<MTLDevice> gpu,id<MTLCommandQueue> queue,id<MTLLibrary> lib
             case 5: geometry[neighbor].w=3.5f;break; // translucent
             case 6: terrain[q].w=30.f;break; // near
             case 7: terrain[q-1].w=88.f;break; // constant depth slope
+            case 8: terrain[neighbor].w=310.f;break; // canopy in front of bright hill
+            case 9: terrain[neighbor].w=53.f;break; // reverse occlusion
+            case 10: terrain[neighbor].w=93.f;break; // range falloff
+            case 11: terrain[neighbor].w=94.f;break;
+            case 12: terrain[neighbor].w=94.5f;break;
         }
     }
     auto pipe=[gpu newComputePipelineStateWithFunction:[lib newFunctionWithName:@"stepTrial"] error:nil];
@@ -114,14 +144,40 @@ static void steps(id<MTLDevice> gpu,id<MTLCommandQueue> queue,id<MTLLibrary> lib
     [c endEncoding];[cmd commit];[cmd waitUntilCompleted];
     REQUIRE(cmd.status==MTLCommandBufferStatusCompleted);
     auto result=static_cast<const RGBA*>(out.contents);
-    const float expected[]={0,.5f,1,0,0,0,1,1};
+    const float expected[count]={0,.5f,1,0,0,0,1,1,1,1,1,1,1};
     for(int i=0;i<count;i++){
         REQUIRE(fabsf(result[i].w-expected[i])<.001f);
         float value=result[i].x;
-        REQUIRE(i<2?(value>.25f&&value<.5625f):value==.25f);
+        REQUIRE((i<2||i==10||i==11)?(value>.25f&&value<.5625f):value==.25f);
     }
     REQUIRE(result[0].x==result[1].x);
+    REQUIRE(result[0].x>result[10].x&&result[10].x>result[11].x);
+    printf("Step gain %.4f, silhouette gain %.4f\n",result[0].x-.25f,result[8].x-.25f);
     puts("Waterfall transition, occlusion and horizontal and vertical edge controls passed.");
+    auto check=[gpu newComputePipelineStateWithFunction:[lib newFunctionWithName:@"foliageTrial"] error:nil];
+    auto pairs=[gpu newBufferWithLength:65*16*sizeof(RGBA) options:MTLResourceStorageModeShared];
+    REQUIRE(check&&pairs);
+    cmd=queue.commandBuffer;c=cmd.computeCommandEncoder;
+    [c setComputePipelineState:check];
+    [c setBuffer:pairs offset:0 atIndex:0];
+    [c dispatchThreads:MTLSizeMake(16,1,1) threadsPerThreadgroup:MTLSizeMake(16,1,1)];
+    [c endEncoding];[cmd commit];[cmd waitUntilCompleted];
+    REQUIRE(cmd.status==MTLCommandBufferStatusCompleted);
+    auto values=static_cast<const RGBA*>(pairs.contents);
+    const float kinds[]={7,5,7,7,0,0,0,0};
+    for(int i=0;i<16;i++){
+        REQUIRE(values[i].x==kinds[i/2]&&values[i].z==0&&values[i].w==0);
+        REQUIRE(simd_all(values[i]==values[i^1]));
+    }
+    for(int j=1;j<=64;j++){
+        const auto* sample=values+16*j;
+        for(int i=0;i<8;i++)REQUIRE(simd_all(sample[i]==sample[i^1]));
+        // A cylindrical stalk can become two crossed quads in one
+        // frame. Its shadow origin and angular response stay identical.
+        REQUIRE(simd_all(sample[0]==sample[4])&&simd_all(sample[0]==sample[6]));
+        REQUIRE(sample[0].w>.14f&&sample[0].w<.4f);
+    }
+    puts("Plant response stable over two draw types, three stem planes and 64 sun angles. Wood, rock, grass tops and glass excluded.");
 }
 // Move a point-sampled stripe pattern in 1/32-texel increments. The
 // normal pass supplies the exact box integral across a 0.4-texel pixel.

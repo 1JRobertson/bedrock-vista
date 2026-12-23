@@ -13,6 +13,33 @@
 #define VERIFY(x) do { if(!(x)){fprintf(stderr,"Weather failed at %d\n",__LINE__);return 1;} } while(0)
 
 static constexpr auto trials=R"METAL(
+kernel void skyTrial(device float4* output [[buffer(0)]],texture2d<float> tile [[texture(0)]],
+                     uint i [[thread_position_in_grid]],uint count [[threads_per_grid]]){
+    // A night replay can legitimately match the frame without hardware
+    // rays. A nearby cutout with a valid indirect sample distinguishes
+    // the daylight gate from accidentally disabling bounce everywhere.
+    if(i==0u){
+        float4 pixel=float4(.5f,.5f,0,1);
+        float3 ray=float3(0,0,-1);
+        VistaBlend night=vistaBlend(pixel,tile,tile,2.5f,0.f,0.f,tile,0.f,float4(0,1,0,0),ray,tile,0.f,0.f,tile);
+        VistaBlend noon=vistaBlend(pixel,tile,tile,2.5f,0.f,0.f,tile,0.f,float4(0,1,0,1),ray,tile,0.f,0.f,tile);
+        output[2*count]=float4(night.gain,noon.gain.x);
+    }
+    float a=6.2831853f*float(i%256u)/256.f,h=float(i/256u)/128.f;
+    float x=sqrt(1.f-h*h);
+    float3 d=float3(cos(a)*x,h,sin(a)*x);
+    float3 down=float3(d.x,-d.y,d.z);
+    float time=137.f;
+    float3 c=northern(d,time);
+    float3 reflected=northern(reflect(down,float3(0,1,0)),time);
+    float3 next=northern(d,time+1.f/60.f);
+    float3 later=northern(d,time+1.f);
+    output[2*i]=float4(c,length(c-reflected)+length(northern(down,time)));
+    float3 blue=float3(.4f,.6f,.9f);
+    float3 warm=eveningShoulder(eveningSky(blue,d,1.f));
+    float3 cool=eveningShoulder(eveningSky(blue,d,0.f));
+    output[2*i+1]=float4(length(next-c),length(later-c),warm.g-cool.g,warm.r);
+}
 kernel void weatherTrial(device float4* output [[buffer(0)]],
                          texture2d<float> raw [[texture(0)]],
                          texture2d<float> geo [[texture(1)]],
@@ -298,6 +325,38 @@ static int eclipse(id<MTLCommandQueue> queue,id<MTLLibrary> lib,id<MTLBuffer> da
 
 // Build rays from air in double precision. Snell and the rasterized
 // projection independently have to invert the same two-segment path.
+static int sky(id<MTLCommandQueue> queue,id<MTLLibrary> library,id<MTLBuffer> data){
+    constexpr unsigned N=256*128;
+    NSError *err=nil;
+    auto fn=[library newFunctionWithName:@"skyTrial"];
+    auto pass=[queue.device newComputePipelineStateWithFunction:fn error:&err];
+    simd_float4 cutout={.30f,.30f,.30f,2.5f};
+    auto tile=field(queue.device,cutout,cutout);
+    VERIFY(pass&&tile&&data.length>=(N*2+1)*sizeof(simd_float4));
+    auto cmd=queue.commandBuffer;auto enc=cmd.computeCommandEncoder;
+    [enc setComputePipelineState:pass];[enc setBuffer:data offset:0 atIndex:0];
+    [enc setTexture:tile atIndex:0];
+    [enc dispatchThreads:MTLSizeMake(N,1,1) threadsPerThreadgroup:MTLSizeMake(128,1,1)];
+    [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+    VERIFY(cmd.status==MTLCommandBufferStatusCompleted);
+    auto out=static_cast<const simd_float4*>(data.contents);
+    auto gate=out[N*2];
+    VERIFY(simd_all(gate.xyz==1.f)&&std::abs(gate.w-.914f)<.0001f);
+    puts("Daylight bounce altered the lit control and left the night exposure unchanged.");
+    double step=0,drift=0;
+    unsigned green=0,violet=0;
+    for(unsigned i=0;i<N;i++){
+        auto c=out[2*i],v=out[2*i+1];
+        VERIFY(simd_reduce_min(c)>=0.f&&simd_reduce_max(c)<2.f&&c.w<.0001f);
+        VERIFY(std::isfinite(simd_reduce_add(c+v))&&v.z>.05f&&v.w>0.f&&v.w<1.04f);
+        green+=c.y>.08f&&c.y>c.z;violet+=c.x>.015f&&c.z>c.y&&c.x>c.y;
+        step+=v.x;drift+=v.y;
+    }
+    printf("Sky %u green and %u violet rays, mean 60 Hz step %.6f, one second %.6f\n",green,violet,step/N,drift/N);
+    VERIFY(green>1000&&violet>500&&step<.01*N&&drift>8.*step);
+    return 0;
+}
+
 static int water(id<MTLDevice> device,id<MTLCommandQueue> queue,id<MTLLibrary> library,id<MTLBuffer> data){
     constexpr unsigned count=32768;
     constexpr double eta=4./3.;
@@ -412,6 +471,7 @@ int main(){
                points,wet,changed,shaded,bright,hazy);
         VERIFY(wet>70&&changed>100&&shaded>400&&bright>400&&hazy>400);
         printf("MSAA plane checks %u matches, %u rejected controls\n",points,3*points);
+        VERIFY(sky(queue,library,data)==0);
         VERIFY(eclipse(queue,library,data)==0);
         VERIFY(water(device,queue,library,data)==0);
         VERIFY(packets(device,queue)==0);

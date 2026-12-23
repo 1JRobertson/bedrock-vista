@@ -33,21 +33,29 @@ inline float3 northern(float3 ray,float time) {
         float k=a+.058f*sin(8.f*a+3.2f*b+t+offset)+.015f*cos(16.f*b-2.f*t+offset);
         float crest=.268f+.185f*layer+.12f*sin(3.67f*k+1.86f*b+.5f*t+offset)
                    +.053f*sin(11.7f*k-5.8f*b-.49f*t+offset)+.017f*cos(25.f*k+1.7f*t);
-        float drift=k*1.6f+b*.57f;
+        // Fold the lower fringe in places. Ray direction, not screen
+        // coordinates, fixes both the fold and its reflection.
+        float gather=.5f+.5f*sin(7.4f*k+2.1f*b+.67f*t+offset);
+        float curl=sin(32.f*k+4.f*b-.81f*t+3.f*sin(k*8.f+t));
+        crest+=.025f*curl*gather;
+        float drift=k*1.6f+b*.57f+.019f*curl*gather;
         float2 along=float2(drift,b)*float2(31.f,12.f)+float2(2.f*t,offset);
         float wide=ripples(along,256);
         float fine=ripples(along*5.3f+float2(-2.f*t,t),256);
-        float strands=saturate(.59f+.69f*wide+.37f*fine+.061f*sin(327.f*drift+10.f*t));
-        float envelope=.54f+.43f*sin(5.9f*k+1.6f*b-t+offset);
-        float v=(h-crest)*mix(1.14f,.68f,strands);
-        float base=smoothstep(-.016f,.024f,v);
-        float peak=exp2(-9.f*abs(v))*base;
-        float veil=exp2(-7.8f*abs(v-.028f));
-        float3 low=mix(float3(.012f,1.f,.49f),float3(.020f,.43f,.86f),float(layer));
-        float3 high=float3(.36f,.078f,.65f);
-        float3 tint=mix(low,high,smoothstep(.04f,.225f,v));
-        result+=tint*(.78f*peak*strands+.066f*veil)*envelope;
-        result+=float3(.018f,.18f,.087f)*exp2(-90.f*abs(v))*strands;
+        float strands=saturate(.55f+.83f*wide+.39f*fine+.067f*sin(327.f*drift+10.f*t));
+        float envelope=.56f+.43f*sin(5.9f*k+1.6f*b-t+offset);
+        float v=(h-crest)*mix(1.43f,.70f,strands);
+        float base=smoothstep(-.009f,.023f,v);
+        float peak=exp2(-10.f*abs(v))*base;
+        float veil=exp2(-11.f*abs(v-.031f));
+        float3 low=mix(float3(.016f,1.f,.48f),float3(.032f,.44f,.91f),float(layer));
+        float3 high=float3(.51f,.075f,.90f);
+        float3 tint=mix(low,high,smoothstep(.034f,.213f,v));
+        result+=tint*(1.04f*peak*strands+.043f*veil)*envelope;
+        // A fine pearly leading edge separates active folds from
+        // the softer, taller violet rays. Avoid a uniform bright rim.
+        float lip=exp2(-76.f*abs(v-.013f))*(.22f+.78f*gather);
+        result+=float3(.13f,.56f,.36f)*lip*strands*envelope;
     }
     return result*smoothstep(.005f,.11f,h)*(1.f-smoothstep(.65f,.93f,h));
 }

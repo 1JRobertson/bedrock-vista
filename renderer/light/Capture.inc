@@ -71,6 +71,15 @@ static id<MTLTexture> attachPhoto(LightPass *p,MTLRenderPassDescriptor *rp,int s
 -(void)dealloc {if(lock)dispatch_semaphore_signal(lock);}
 @end
 
+// The default proof format is timed at 30 Hz. With a 60 Hz client
+// cap, retaining every submission avoids picking alternating short
+// and long steps at rounding boundaries. Both formats retain real time.
+#ifndef BL_FILM_RATE
+#define BL_FILM_RATE 30
+#endif
+#if BL_FILM_RATE != 30 && BL_FILM_RATE != 60
+#error BL_FILM_RATE must be 30 or 60
+#endif
 static BLFilmFrame *movieRequest(LightResources *r,id<MTLTexture> color,int mode) {
     if(!getenv("BEDROCK_LIGHT_FILM") || color.width>2048 || color.height>1200)return nil;
     static dispatch_once_t once;
@@ -86,8 +95,8 @@ static BLFilmFrame *movieRequest(LightResources *r,id<MTLTexture> color,int mode
         }
         uint64_t ns=now-r->filmStart;
         if(ns>=12000000000ull){r->filmDir=nil;return nil;}
-        int index=(int)((ns*30+500000000)/1000000000);
-        if(index<=r->lastFrame || index>=360)return nil;
+        int index=BL_FILM_RATE==60?r->lastFrame+1:(int)((ns*30+500000000)/1000000000);
+        if(index<=r->lastFrame || index>=12*BL_FILM_RATE)return nil;
         if(dispatch_semaphore_wait(available,DISPATCH_TIME_NOW))return nil;
         r->lastFrame=index;
         BLFilmFrame *frame=[BLFilmFrame new];
