@@ -153,6 +153,8 @@ fragment NormalOut blNormals(Point p [[stage_in]],texture2d<float> atlas [[textu
     // for the same logarithmic depth tag as the 2x material pass.
     float z=1.f/p.position.w;
     float tag=(sample.a>.99f&&surface<3u&&z>.18f&&z<125.f)?1.f+round(log2(1.f+z)*32.f):0.f;
+    uint plant=vistaPlantTag(n,p.local,p.tint.rgb,pigment,surface);
+    if(plant)tag=float(plant);
     // Solid depth tags end at 224. Mark only front-facing sides and
     // slopes of water, without changing the mirror or immersion inputs.
     if(liquid&&surface==3u&&n.y>-.05f)tag=255.f;
@@ -564,6 +566,11 @@ inline float3 clouds(float3 sky,float3 ray,float3 point,constant Scene& s) {
     float alignment=saturate(dot(ray,s.sun.xyz));
     float edgeLight=.62f+.55f*pow(alignment,6.f);
     float2 sunlight=5.f*s.sun.xz/max(.15f,s.sun.y);
+    // Near dusk a sunlit edge and the underside of a cloud receive
+    // different colors. Use the same directional light in the mirror.
+    float forward=t*pow(alignment,12.f);
+    shade*=mix(float3(1.f),float3(.66f,.53f,.81f),t);
+    light+=float3(.18f,.21f,.14f)*forward;
     float3 c=sky;
     for(int i=2;i>=0;i--) {
         float2 p=slope*(h+4.f*float(i))+drift;
@@ -573,9 +580,29 @@ inline float3 clouds(float3 sky,float3 ray,float3 point,constant Scene& s) {
         float sun=1.f-smoothstep(.085f,.224f,cloudField(p+sunlight));
         float rim=1.f-smoothstep(-.012f,.11f,density);
         float3 cloud=mix(shade,light,saturate((.68f*sun+.66f*rim+.22f*float(i))*edgeLight));
+        cloud+=float3(.49f,.24f,.082f)*forward*rim*sun;
         c=mix(c,cloud,.82f*opacity);
     }
     return mix(sky,c,reach);
+}
+// Scatter warm light towards the key with a cooler opposite horizon.
+// The same response follows the sky continuously in dynamic lighting.
+inline float3 eveningSky(float3 blue,float3 dir,float alignment){
+    float height=saturate(dir.y);
+    float glow=pow(alignment,12.f);
+    float edge=exp2(-6.f*height);
+    float3 high=blue*float3(.56f,.72f,.86f);
+    float3 low=mix(float3(.982f,.605f,.429f),float3(1.f,.67f,.339f),glow);
+    float3 evening=mix(high,low,edge);
+    evening+=float3(.23f,.085f,.041f)*(1.f-edge)*exp2(-3.4f*height);
+    evening+=float3(.30f,.179f,.017f)*glow+
+             float3(.32f,.29f,.112f)*pow(alignment,95.f)+
+             float3(.95f,.83f,.53f)*pow(alignment,670.f);
+    return evening;
+}
+inline float3 eveningShoulder(float3 color){
+    float3 highlights=max(color-.81f,0.f);
+    return min(color,.81f)+highlights/(1.f+3.95f*highlights);
 }
 inline float3 polarSky(float3 dir,constant Scene &s){
     float3 dark=mix(float3(.006f,.018f,.042f),float3(.0008f,.0017f,.008f),
@@ -670,7 +697,8 @@ inline float3 exposeTap(float3 original,Exposure e){
 inline Exposure shadeHit(float2 pixelPos,float2 size,float4 scene,float4 geo,float z,
                          depth2d<float> light,texture2d<float,access::read> air,
                          texture2d<float> reflected,constant Scene& s,device const uint *choice,
-                         texture3d<half> fluxMap,texture2d<half> slopes,texture2d<half> bent) {
+                         texture3d<half> fluxMap,texture2d<half> slopes,texture2d<half> bent,
+                         uint plant=0u) {
     uint2 q=uint2(pixelPos);
     float2 uv=pixelPos/size;
     float3 view=cameraRay(uv,s);
@@ -728,13 +756,21 @@ inline Exposure shadeHit(float2 pixelPos,float2 size,float4 scene,float4 geo,flo
         float block=geo.b;
         float outside=smoothstep(.05f,.74f,ext);
 #if BL_VISTA
-        float vis=(geo.w>=1.f&&geo.w<2.f?solidSun(world,n,light,s):visible(world,n,light,s))*cloudSun(world,s);
+        bool solid=plant==0u&&geo.w>=1.f&&geo.w<2.f;
+        float3 bias=vistaShadowNormal(plant,n,s.sun.xyz);
+        float vis=(solid?solidSun(world,n,light,s):visible(world,bias,light,s))*cloudSun(world,s);
 #else
         float vis=visible(world,n,light,s)*cloudSun(world,s);
 #endif
         float facing=dot(n,s.sun.xyz);
         float direct=saturate(facing*.95f+.05f);
         float3 sunlight=sunColor;
+#if BL_VISTA
+        if(plant){
+            direct=vistaPlantSun(plant,n,s.sun.xyz);
+            if(plant==5u)sunlight*=float3(1.10f,1.f,.76f);
+        }else
+#endif
         if(floor(geo.a)==2) {
             // Light transmitted through foliage is warmer and softer.
             direct=.26f+.78f*abs(facing);
@@ -747,6 +783,7 @@ inline Exposure shadeHit(float2 pixelPos,float2 size,float4 scene,float4 geo,flo
         indirect+=float3(.38f,.41f,.18f)*max(-n.y,0.f);
         if(polar)indirect*=float3(.80f,1.14f,1.17f);
         float3 diffuse=pow(max(.0001f,source),float3(mix(1.89f,1.78f,day)));
+        if(plant==7u)diffuse*=.76f;
         float3 ground=diffuse*(indirect*exp2(-5.f*optics.x)+1.2f*optics.z*float3(.95f,1.f,.5f));
         float3 sunlit=diffuse*sunlight*(3.1f*direct+.10f)*vis;
         float3 lit=ground+sunlit;
@@ -783,10 +820,14 @@ inline Exposure shadeHit(float2 pixelPos,float2 size,float4 scene,float4 geo,flo
         float3 blue=scene.rgb*gradient;
         float band=exp2(-4.f*max(dir.y,0.f));
         float3 sunset=mix(blue*.95f,float3(1.f,.644f,.371f),band*.81f);
+        if(s.tuning.y>0.f)sunset=mix(sunset,eveningSky(blue,dir,alignment),s.tuning.y);
         float3 noon=mix(blue,sunset,amber);
         float cloud=smoothstep(.76f,.95f,scene.r);
         noon=mix(noon,scene.rgb,cloud*.86f);
         noon+=sunColor*pow(alignment,16.f)*.125f;
+        // Compress the direct glow before adding clouds. The sun
+        // may be behind a cloud and its edge must still be visible.
+        noon=mix(noon,eveningShoulder(noon),s.tuning.y);
         float3 heavens=mix(night,noon,day);
         heavens=sqrt(clouds(heavens*heavens,dir,float3(0),s));
         return Exposure{heavens,1.f,scene.rgb,true};
@@ -844,7 +885,7 @@ inline float3 stableTexel(uint2 q,float4 scene,float4 face,float depth,float2 si
     float strength=0.f;
     bool opaque=face.w<2.f&&dye.get_width()==uint(size.x)&&dye.get_height()==uint(size.y);
     float4 pigment=opaque?dye.read(q):float4(0);
-    opaque=opaque&&pigment.a>0.f;
+    opaque=opaque&&pigment.a>0.f&&vistaPlantKind(pigment.a,n)==0u;
     // A validated opaque atlas sample already integrates the projected
     // footprint. Use it as detail, scaled by measured light from this
     // same plane. Never borrow across a silhouette, a tint seam or UI.
@@ -859,7 +900,7 @@ inline float3 stableTexel(uint2 q,float4 scene,float4 face,float depth,float2 si
         if(any(diff>float4(.002f,.002f,.03f,.02f)))continue;
         if(opaque){
             float4 u=dye.read(q-delta),v=dye.read(q+delta);
-            if(min(u.a,v.a)<=0.f)continue;
+            if(min(u.a,v.a)<=0.f||vistaPlantKind(u.a,n)||vistaPlantKind(v.a,n))continue;
             float3 shift=fittedTexel(a.rgb,scene.rgb,b.rgb,u.rgb,pigment.rgb,v.rgb);
             float3 avg=.25f*(a.rgb+b.rgb)+.5f*scene.rgb;
             float3 tex=.25f*(u.rgb+v.rgb)+.5f*pigment.rgb;
@@ -906,11 +947,13 @@ inline Exposure shadeWorld(float4 position,
     float2 size=float2(raw.get_width(),raw.get_height());
     float4 scene=raw.read(q),face=g.read(q);
     float z=linearZ(projected.read(q),s);
+    uint plant=0u;
 #if BL_VISTA
     float3 original=scene.rgb;
+    if(face.w>=1.f&&face.w<3.f)plant=vistaPlantKind(dye.read(q).a,normalAt(face));
     scene.rgb=stableTexel(q,scene,face,z,size,raw,g,s,dye);
 #endif
-    Exposure e=shadeHit(position.xy,size,scene,face,z,light,air,reflected,s,choice,fluxMap,slopes,bent);
+    Exposure e=shadeHit(position.xy,size,scene,face,z,light,air,reflected,s,choice,fluxMap,slopes,bent,plant);
 #if BL_VISTA
     // Only recenter the per-sample residual on a relit solid.
     if(any(scene.rgb!=original)&&!e.additive&&all(e.center==scene.rgb))e.center=original;
@@ -923,7 +966,7 @@ inline Exposure shadeWorld(float4 position,
 // A color or depth proximity test alone can leak onto players or glass.
 inline bool ledgeFace(float2 pos,float4 hit,float2 size,texture2d<float> raw,
                       texture2d<float> g,depth2d<float> projected,constant Scene& s,
-                      thread float4& material){
+                      thread float4& material,thread uint2& witness){
     int2 q=int2(pos);
     float3 at=cameraRay(pos/size,s);
     float best=1.e6f;
@@ -951,7 +994,7 @@ inline bool ledgeFace(float2 pos,float4 hit,float2 size,texture2d<float> raw,
         float difference=max(gap.x,max(gap.y,gap.z));
         if(!self&&difference>.14f)continue;
         float score=self?0.f:1.f+error+2.f*difference+.08f*float(abs(offset.x)+abs(offset.y));
-        if(score<best){best=score;material=face;}
+        if(score<best){best=score;material=face;witness=k;}
     }
     return best<1.e6f;
 }
@@ -1336,10 +1379,15 @@ inline WorldLight finishWorld(float4 position,texture2d<float> raw,texture2d<flo
             float2 off=float2(s.sampleOffsets[0][tap],-s.sampleOffsets[1][tap])*.5f*size;
             float2 other=float2(s.sampleOffsets[0][1u-tap],-s.sampleOffsets[1][1u-tap])*.5f*size;
             float4 a=0.f,b=0.f;
-            if(any(off!=other)&&ledgeFace(position.xy+off,front,size,raw,g,projected,s,a)&&
-               (rear.w>500.f||ledgeFace(position.xy+other,rear,size,raw,g,projected,s,b))){
-                Exposure first=shadeHit(position.xy+off,size,front,a,front.w,light,air,reflected,s,choice,fluxMap,slopes,bent);
-                Exposure second=shadeHit(position.xy+other,size,rear,b,rear.w,light,air,reflected,s,choice,fluxMap,slopes,bent);
+            // Read the vegetation class from each tap's matching plane.
+            // A leaf and the sunlit wall beyond it can share one pixel.
+            uint2 firstAt=q,secondAt=q;
+            if(any(off!=other)&&ledgeFace(position.xy+off,front,size,raw,g,projected,s,a,firstAt)&&
+               (rear.w>500.f||ledgeFace(position.xy+other,rear,size,raw,g,projected,s,b,secondAt))){
+                uint firstKind=vistaPlantKind(dye.read(firstAt).a,normalAt(a));
+                uint secondKind=rear.w>500.f?0u:vistaPlantKind(dye.read(secondAt).a,normalAt(b));
+                Exposure first=shadeHit(position.xy+off,size,front,a,front.w,light,air,reflected,s,choice,fluxMap,slopes,bent,firstKind);
+                Exposure second=shadeHit(position.xy+other,size,rear,b,rear.w,light,air,reflected,s,choice,fluxMap,slopes,bent,secondKind);
                 float3 rgb=.5f*(exposeTap(front.rgb,first)+exposeTap(rear.rgb,second));
                 VistaBlend layer=vistaBlend(position,raw,g,exact,behind,weight,bounce,s.tuning,s.sun,ray,support,chart,s.frame.z,marine);
                 return WorldLight{Exposure{rgb,0.f,0.f,false},layer};

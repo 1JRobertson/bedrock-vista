@@ -312,6 +312,16 @@ inline BasinHit vistaLiquidColumn(float3 p,float dist,BasinHit hit,constant Fram
     hit.depth=mix(depth,hit.depth,smoothstep(336.f,448.f,dist));
     return hit;
 }
+// Project the same short waves used for refraction onto the observed
+// bed. A hardware receiver already includes focused sunlight. Only the
+// remaining fraction of the surveyed bed should receive it here.
+inline float vistaBedLight(texture3d<half> flux,float3 p,float3 d,float3 n,float3 eye,
+                            float3 sun,BasinHit hit,float remaining){
+    if(!hit.face||remaining<=0.f||hit.depth>=10.f||sun.y<=.015f)return 0.f;
+    float2 xz=p.xz+hit.depth*poolPath(-d,n);
+    float3 bottom=float3(xz.x,p.y-hit.depth,xz.y);
+    return remaining*poolChange(flux,xz,hit.depth,sun,distance(bottom,eye));
+}
 kernel void vistaDistant(constant Frame& f [[buffer(0)]],
                            device const Far* pages [[buffer(1)]],device const Fine* local [[buffer(2)]],
                            constant float4& zInfo [[buffer(3)]],
@@ -324,6 +334,7 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
                            texture2d<half> slopes [[texture(7)]],
                            texture2d<half> mirror [[texture(8)]],
                            texture2d<half,access::read> refracted [[texture(9)]],
+                           texture3d<half> flux [[texture(10)]],
                            texture2d<float> atlas [[texture(6)]],
                            texture2d<uint,access::read> surfaceID [[texture(0)]],
                            depth2d<float,access::read> fieldDepth [[texture(1)]],
@@ -375,14 +386,17 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     float3 p=f.now.eye.xyz+ray*z;
     float3 d=normalize(ray),n=own?exactNormal(face.xy):vistaSceneNormal(m,ray);
     uint k=own?(face.w>=4.f||flow?6u:(face.w>=2.f?5u:1u)):((m>>16)&31u);
-    // The same crossed stem can arrive in either the opaque or
-    // cutout submission as the native camera moves away.
-    if((own?(k==1u||k==5u):k==15u)&&abs(n.x)>.65f&&abs(n.z)>.65f&&abs(n.y)<.02f)k=7u;
+    // Surface class controls light, while the original geometry and
+    // depth continue to control coverage. A cutout batch can contain
+    // both a tree crown and the stalk in front of it.
+    uint plant=own&&face.w<3.f?vistaPlantKind(dyeMap.read(q).a,n):0u;
+    if(plant)k=plant;
+    if(!own&&k==15u&&vistaPlantKind(0.f,n)==7u)k=7u;
     float lamp=own?face.z:0.f;
     if(measured&&k>16u){
         lamp=float(k-16u)/15.f;k=1u;
     }
-    if(own&&face.w<2.f&&abs(seen-archiveZ)<.12f+.003f*seen){
+    if(own&&!plant&&face.w<2.f&&abs(seen-archiveZ)<.12f+.003f*seen){
         uint reference=(m>>16)&31u;
         if(reference==2u||reference==3u||reference==5u)k=reference;
     }
@@ -390,12 +404,12 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     // Inside the field's near clip, archiveZ usually belongs to a
     // different block. Identify the live cube itself in the loaded page.
     // Only borrow the material class. Keep the live depth, UV and tint.
-    bool crown=false;
+    bool crown=!partial&&plant==5u;
     if(own&&!partial&&(f.counts.z&1024u)&&dist<55.f&&(k==1u||k==5u)){
         float plane=dot(n,p);
         if(max(abs(n.x),max(abs(n.y),abs(n.z)))>.9999f&&abs(plane-round(plane))<.016f){
             uint block=vistaBlock(int3(floor(p-.023f*n)),f,ring);
-            crown=(strataInk[(block>>18)&63u]>>24)==5u;
+            if(block)crown=(strataInk[(block>>18)&63u]>>24)==5u;
             if(crown)k=5u;
         }
     }
@@ -405,8 +419,9 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     float shade=own?1.f-.43f*(1.f-sky):1.f-.054f*float((m>>24)&(partial?3u:7u));
     float step=clamp(.0092f*dist,.92f,25.f);
     bool receives=k==5u||k==7u||k==8u||dot(f.sun.xyz,n)>-.05f;
+    float3 bias=vistaShadowNormal(k,n,f.sun.xyz);
     float direct=lake?blocker(p+n*.117f,f.sun.xyz,step,7,f,pages,local):
-                      (receives?vistaDirect(p,n,dist,f,pages,local,ring,exactMap):0.f);
+                      (receives?vistaDirect(p,bias,dist,f,pages,local,ring,exactMap):0.f);
     float skySun=cloudVisibility(p,f)*direct;
     float3 sun=lightScale.x*sunshine(f)*skySun;
     float3 fill=1.f;
@@ -456,6 +471,7 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
                         float2(hit.depth,1.f-smoothstep(195.f,285.f,dist)):
                         basinOptics(hit,region,p,dist,f,pages,local);
         float3 bottom=basinMaterial(hit,f.sun.xyz,optics.y);
+        float remaining=detail;
         if(detail>0.f&&refracted.get_width()==result.get_width()){
             float4 bed=float4(refracted.read(q));
             if(bed.a<0.f){
@@ -464,9 +480,11 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
                 float w=detail*smoothstep(.018f,.17f,-bed.a);
                 optics.x=mix(optics.x,travel,w);
                 bottom=mix(bottom,bed.rgb,w);
+                remaining*=1.f-w;
             }
         }
-        c=water(p,-d,reflected,sun,optics.x*airScale.w,f,0.f,crest,bottom);
+        float focus=dist<18.f?vistaBedLight(flux,p,d,crest,f.now.eye.xyz,f.sun.xyz,hit,remaining):0.f;
+        c=water(p,-d,reflected,sun,optics.x*airScale.w,f,focus,crest,bottom);
     }else{
         float3 pigment=lin565(m);
         if(own){
@@ -511,12 +529,10 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
             // Evaluate their mean response instead of lighting one of the
             // two diagonals like a sunlit wall. The latter sparkles with yaw.
             float angle=saturate(facing*.95f+.05f);
-            if(k==5u){
-                angle=.22f+.62f*abs(dot(n,f.sun.xyz));
-                key*=float3(1.10f,1.f,.76f);
-            }else if(foliage){
-                angle=.14f+.25f*max(0.f,f.sun.y);
-                base*=.76f;
+            if(foliage){
+                angle=vistaPlantSun(k,n,f.sun.xyz);
+                if(k==5u)key*=float3(1.10f,1.f,.76f);
+                else base*=.76f;
             }
             float3 ambient=float3(.47f,.713f,1.105f)*(.9f+.20f*n.y);
             ambient+=float3(.38f,.41f,.18f)*max(-n.y,0.f);
@@ -528,7 +544,9 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
         }
         if(foliage){
             bool canopy=k==5u;
-            facing=(canopy?.27f:.13f)+(canopy?.71f:.45f)*abs(dot(f.sun.xyz,n));
+            // Retain the same angular response on a learned map and
+            // under partial daylight, rain or an eclipse.
+            facing=vistaPlantSun(k,n,f.sun.xyz);
             float leaf=canopy?lightScale.z:.86f;
             pigment*=leaf;
             diffuse+=float3(.174f,.159f,.091f)*day(f)*shade;
@@ -558,8 +576,9 @@ kernel void vistaDistant(constant Frame& f [[buffer(0)]],
     // On a verified liquid receiver the sign also tells the composite
     // that near details have already been shaded into this exact ray.
     // With a complete survey and positive depth, the same sign bit
-    // requests the shorter blend for a verified live crown.
-    if(crown||(sheet&&lake)||(measured&&(fallback||(m&(1u<<26)))))
+    // requests the shorter blend for a verified live crown or stem.
+    bool early=crown||(!partial&&plant==7u);
+    if(early||(sheet&&lake)||(measured&&(fallback||(m&(1u<<26)))))
         rgb.r=-max(rgb.r,half(.00006103515625f));
     if(cascade&&own)rgb.g=-max(rgb.g,half(.00006103515625f));
     result.write(half4(rgb,half((lake||cascade)?-value:value)),q);
