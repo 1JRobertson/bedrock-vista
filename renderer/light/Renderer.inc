@@ -47,6 +47,12 @@ static BLDetail* makeFineSurface(id<MTLDevice>,id<MTLLibrary>,NSUInteger,NSUInte
 #if BL_VISTA
     VistaState *vista;
     BLDetail* detail;
+    BLDetail* resolved;
+    id<MTLTexture> stable[2];
+    id<MTLComputePipelineState> accumulate;
+    id<MTLRenderPipelineState> publish;
+    unsigned stableIndex,stableSequence,stableGeneration;
+    int stableMode;
     id<MTLComputePipelineState> medium,sky,irradiance,planMirror,checkMirror;
     id<MTLTexture> window,response;
     id<MTLRenderPipelineState> immersed,divePhoto,diveSurface;
@@ -84,7 +90,7 @@ static id<MTLRenderPipelineState> newPSO(id<MTLDevice> dev,id<MTLLibrary> lib,
     d.rasterSampleCount=samples;
     if(color)d.colorAttachments[0].pixelFormat=color;
 #if BL_VISTA
-    if([fragment isEqualToString:@"blNormals"]||[fragment isEqualToString:@"blWithSurface"]||
+    if([fragment isEqualToString:@"blPublish"]||[fragment isEqualToString:@"blNormals"]||[fragment isEqualToString:@"blWithSurface"]||
        [fragment isEqualToString:@"blDiveSurface"]||[fragment isEqualToString:@"blEclipseSurface"])
         d.colorAttachments[1].pixelFormat=MTLPixelFormatRGBA8Unorm;
 #endif
@@ -92,7 +98,7 @@ static id<MTLRenderPipelineState> newPSO(id<MTLDevice> dev,id<MTLLibrary> lib,
         d.colorAttachments[1].pixelFormat=color;
         d.colorAttachments[2].pixelFormat=color;
     }
-    if([fragment isEqualToString:@"blGrade"] || [fragment isEqualToString:@"blPhoto"] ||
+    if([fragment isEqualToString:@"blPublish"] || [fragment isEqualToString:@"blGrade"] || [fragment isEqualToString:@"blPhoto"] ||
        [fragment isEqualToString:@"blWithSurface"] || [fragment hasPrefix:@"blDive"] || [fragment hasPrefix:@"blEclipse"])
         d.colorAttachments[0].writeMask=MTLColorWriteMaskRed|MTLColorWriteMaskGreen|MTLColorWriteMaskBlue;
     d.depthAttachmentPixelFormat=depth;
@@ -177,7 +183,30 @@ static LightResources *makeResources(id<MTLDevice> dev,NSUInteger w,NSUInteger h
     r->immersed=newPSO(dev,lib,triangle,@"blDive",MTLPixelFormatRGBA8Unorm,0,samples);
     r->eclipse=newPSO(dev,lib,triangle,@"blEclipse",MTLPixelFormatRGBA8Unorm,0,samples);
     if(!r->immersed||!r->eclipse)return nil;
-    if(r->detail){
+    // On native output the world-only resolve has no spatial upscaler.
+    // Share its attachments with the existing presentation path when present.
+    if(r->vista->active){
+        r->resolved=r->detail;
+        if(!r->resolved){
+            BLDetail* d=[BLDetail new];
+            d->copy=newPSO(dev,lib,triangle,@"blWithSurface",MTLPixelFormatRGBA8Unorm,0,samples);
+            d->world=image(dev,MTLPixelFormatRGBA8Unorm,w,h,MTLTextureUsageRenderTarget|MTLTextureUsageShaderRead);
+            if(samples>1){
+                MTLTextureDescriptor* t=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                        width:w height:h mipmapped:NO];
+                t.textureType=MTLTextureType2DMultisample;t.sampleCount=samples;
+                t.storageMode=MTLStorageModeMemoryless;t.usage=MTLTextureUsageRenderTarget;
+                d->multisample=[dev newTextureWithDescriptor:t];
+            }
+            if(d->copy&&d->world&&(samples==1||d->multisample))r->resolved=d;
+        }
+        r->accumulate=vistaKernel(dev,lib,@"blStableTerrain");
+        r->publish=newPSO(dev,lib,@"blTriangle",@"blPublish",MTLPixelFormatRGBA8Unorm,0,samples);
+        for(int i=0;i<2;i++)
+            r->stable[i]=image(dev,MTLPixelFormatRGBA16Float,w,h,MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite);
+        if(!r->accumulate||!r->publish||!r->stable[0]||!r->stable[1])r->resolved=nil;
+    }
+    if(r->detail||r->resolved){
         r->diveSurface=newPSO(dev,lib,triangle,@"blDiveSurface",MTLPixelFormatRGBA8Unorm,0,samples);
         r->eclipseSurface=newPSO(dev,lib,triangle,@"blEclipseSurface",MTLPixelFormatRGBA8Unorm,0,samples);
         if(!r->diveSurface||!r->eclipseSurface)return nil;
@@ -508,7 +537,7 @@ static void drawGrade(id<MTLRenderCommandEncoder> e,id<MTLRenderPipelineState> c
     if(s.transit.w>0.f){
         if(composite==r->gradePSO)program=r->eclipse;
         else if(composite==r->photoPSO)program=r->eclipsePhoto;
-        else if(r->detail&&composite==r->detail->copy)program=r->eclipseSurface;
+        else program=r->eclipseSurface;
     }
 #endif
     [e setRenderPipelineState:program];[e setFragmentBytes:&s length:sizeof(s) atIndex:0];
@@ -566,6 +595,44 @@ static void verifyBypass(LightPass* p,BOOL after){
     }
     if(p->bypassInput&&p->bypassCounts)
         auditSamples(p,r,after?3:0,p->bypassInput,p->bypassCounts);
+}
+#endif
+#if BL_VISTA && !BL_COMPARE_GRADE
+// Both render passes precede all forwarded game fences. Only the private
+// resolved color crosses frames. Alpha, depth, and the stock half never do.
+static BOOL stabilizeWorld(LightPass* p,LightResources* r,id<MTLTexture> current,
+                           MTLRenderPassDescriptor* output,id<MTLFence> lit){
+    VistaState* v=r->vista;
+    VistaFrame* f=&v->frame;
+    float dt=f->now.eye.w-f->previous.eye.w;
+    unsigned use=f->options.w>0.f&&v->sequence==r->stableSequence+1u&&
+                 r->stableGeneration==v->generation&&r->stableMode==p->mode&&dt>=0.f&&dt<.16f&&
+                 simd_distance_squared(f->now.eye.xyz,f->previous.eye.xyz)<9.f&&
+                 simd_dot(f->now.ahead.xyz,f->previous.ahead.xyz)>.99f&&
+                 fabsf(f->now.ahead.w-f->previous.ahead.w)<.05f;
+    unsigned index=r->stableIndex^1u;
+    id<MTLComputeCommandEncoder> c=[p->command computeCommandEncoder];
+    if(!c)return NO;
+    [c waitForFence:lit];
+    [c setComputePipelineState:r->accumulate];
+    [c setTexture:current atIndex:0];[c setTexture:r->raw atIndex:1];[c setTexture:r->geometry atIndex:2];
+    [c setTexture:v->horizon atIndex:3];[c setTexture:r->stable[index^1u] atIndex:4];
+    [c setTexture:r->stable[index] atIndex:5];
+    [c setBytes:f length:2*sizeof(VistaView) atIndex:0];
+    [c setBytes:&use length:sizeof(use) atIndex:1];[c setBuffer:r->choice offset:0 atIndex:2];
+    [c dispatchThreads:MTLSizeMake(current.width,current.height,1) threadsPerThreadgroup:MTLSizeMake(16,8,1)];
+    [c endEncoding];
+    id<MTLRenderCommandEncoder> e=[p->command renderCommandEncoderWithDescriptor:output];
+    if(!e)return NO;
+    [e waitForFence:lit beforeStages:MTLRenderStageFragment];
+    [e setRenderPipelineState:r->publish];
+    [e setFragmentTexture:r->stable[index] atIndex:0];
+    [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    forwardSignals(p,e,YES);
+    [e endEncoding];
+    r->stableIndex=index;r->stableSequence=v->sequence;
+    r->stableGeneration=v->generation;r->stableMode=p->mode;
+    return YES;
 }
 #endif
 static BOOL apply(LightPass *p) {
@@ -794,6 +861,33 @@ static BOOL apply(LightPass *p) {
     id<MTLFence> completion=[p->color.device newFence];
     if(!prior||!completion)return NO;
 #endif
+#if BL_VISTA && !BL_COMPARE_GRADE
+    id<MTLFence> lit=nil;
+    id<MTLTexture> current=nil;
+    MTLRenderPassDescriptor* filtered=nil;
+    if(r->resolved&&p->fieldActive&&p->cameraReady&&map->anchored&&
+       map->horizon.width==color.width&&map->horizon.height==color.height&&
+       p->mode!=BLCompare&&p->mode!=BLStorm){
+        lit=[color.device newFence];
+        if(lit){
+            filtered=[MTLRenderPassDescriptor renderPassDescriptor];
+            filtered.colorAttachments[0]=rp.colorAttachments[0];
+#if BL_CAPTURE
+            if(after&&composite==r->photoPSO){
+                current=after;
+                filtered.colorAttachments[1]=rp.colorAttachments[2];
+            }else
+#endif
+            {
+                resolveWorld(r->resolved,rp);
+                composite=r->resolved->copy;
+                current=r->resolved->world;
+                filtered.colorAttachments[1]=rp.colorAttachments[1];
+            }
+        }
+    }
+    if(!lit)r->stableSequence=0;
+#endif
     blRenderTimes(p,rp,TGrade);
     id<MTLRenderCommandEncoder> e=[p->command renderCommandEncoderWithDescriptor:rp];
     if(!e)return NO;
@@ -801,8 +895,23 @@ static BOOL apply(LightPass *p) {
 #if BL_COMPARE_GRADE
     [e updateFence:completion afterStages:MTLRenderStageFragment];
 #endif
+#if BL_VISTA && !BL_COMPARE_GRADE
+    if(lit)[e updateFence:lit afterStages:MTLRenderStageFragment];
+    else
+#endif
     forwardSignals(p,e,YES);
     [e endEncoding];
+#if BL_VISTA && !BL_COMPARE_GRADE
+    if(lit&&!stabilizeWorld(p,r,current,filtered,lit)){
+        // The original grade is already valid. Signal it even when
+        // an optional encoder could not be obtained.
+        r->stableSequence=0;
+        id<MTLBlitCommandEncoder> end=[p->command blitCommandEncoder];
+        [end waitForFence:lit];
+        for(id<MTLFence> fence in p->signals)[end updateFence:fence];
+        [end endEncoding];
+    }
+#endif
 #if BL_VISTA
 #if BL_CAPTURE
     if(map&&(map->marks||(photo&&!movie&&dir&&map->movement)))
